@@ -11,7 +11,7 @@
     <div class="brand">
       <span class="dot"></span>
       <strong id="brandTitle">Imou Cloud Studio</strong>
-      <span class="badge">v1.2 · by pachipdz</span>
+      <span class="badge">v1.3 · by pachipdz</span>
     </div>
     <nav class="nav-tabs" id="mainNav">
       <button class="tab-btn active" data-tab="wizard" data-i18n="nav_setup">Setup</button>
@@ -214,13 +214,14 @@
         <h2 data-i18n="pair_title">Pair Android Mobile App</h2>
         <p class="muted" data-i18n="pair_sub">Enter this LAN address and security token in the Imou Cloud Studio Android app (or use Android standalone with your own Imou & Google Drive login).</p>
         <div class="pair-box">
-          <div><strong data-i18n="pair_port">Local Media & API Port:</strong> <code id="pairPort">—</code></div>
+          <div><strong data-i18n="pair_port">PC LAN Address:</strong> <code id="pairLanUrl">—</code></div>
           <div><strong data-i18n="pair_token">Auth Token (X-Imou-Token):</strong> <code id="pairToken">—</code></div>
           <label class="checkbox-row">
             <input id="chkLanBind" type="checkbox" />
-            <span data-i18n="pair_lan_toggle">Allow LAN connections from phones on same Wi-Fi (0.0.0.0)</span>
+            <span data-i18n="pair_lan_toggle">Allow LAN connections from phones on same Wi-Fi (0.0.0.0 — restart app to apply)</span>
           </label>
           <button id="btnSaveLan" class="btn primary" data-i18n="btn_save_lan">Save Network Setting</button>
+          <div id="lanStatus" class="status-msg"></div>
         </div>
         <footer class="footer-sign">
           Imou Cloud Studio · MIT License · Signed by <strong>pachipdz</strong>

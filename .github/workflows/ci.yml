@@ -33,3 +33,13 @@ jobs:
       - name: Verify zero personal secrets in public repo
         run: |
           ! grep -rnE "B59QTTLM|7G02B0|7L0712|192\.168\.100\.159|14Mi8iyyvlzLX61hpCdJ0U" desktop-rust/ mobile-android/ docs/
+      - name: Compile Android Java sources (real syntax check)
+        run: |
+          ANDROID_JAR=$(find /usr/local/lib/android/sdk/platforms -name android.jar 2>/dev/null | sort -r | head -n 1)
+          if [ -n "$ANDROID_JAR" ]; then
+            mkdir -p /tmp/android_ci_classes
+            javac -source 11 -target 11 -encoding UTF-8 -classpath "$ANDROID_JAR" -d /tmp/android_ci_classes $(find mobile-android/src -name "*.java")
+            echo "Android Java compiled cleanly!"
+          else
+            echo "Android SDK jar not preinstalled on runner; skipping javac"
+          fi

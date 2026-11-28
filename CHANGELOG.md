@@ -2,6 +2,15 @@
 
 All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**, MIT License) are documented in this file.
 
+## [1.3.0] - 2026-11-28
+### Security & Reliability Hardening (Red-Team Audit Fixes)
+- **Long-Session Drive Streaming Fix (PC & Android)**: Removed the 120s total HTTP timeout on Rust `media_proxy.rs` streaming client (kept 8s connect timeout) and switched both Rust & Android `DriveStreamProxy` to prioritize official Google Drive v3 `files/{id}?alt=media&supportsAllDrives=true` with `Authorization: Bearer` (fixing private Drive MP4 playback and rejecting `text/html` virus-scan pages).
+- **Zero-Orphan FFmpeg Process Management (PC)**: Added Windows `CREATE_NO_WINDOW (0x0800_0000)`, `kill_on_drop(true)`, `-rw_timeout 15000000`, `tokio::select! { _ = tx.closed() }` disconnect teardown, and `child.wait().await` reaping across `api_live_fmp4`, `api_live_hls`, and `archiver.rs`. Also keyed staging MP4 filenames by `cam.id` instead of `cam.name`.
+- **Auth & Secret Hardening (PC)**: Closed empty-token auth bypass in `is_authorized()`, added CORS headers (`with_cors`) on local proxy APIs, redacted RTSP passwords & stripped `safety_code` in `/api/cameras` and PC camera cards, and hardened Drive OAuth loopback with random CSRF `state` verification + `/favicon.ico` skip + full `drive` scope.
+- **Full Paginated Drive Cleanup (PC & Android)**: Added `nextPageToken` pagination (`list_archived_mp4s_paginated` up to 2,000 files on PC; 1,500 files on Android) + explicit confirmation dialogs before deleting Drive videos or cameras.
+- **Real 24h Timeline Scrubbing & Auto-Import (Android)**: Fixed `TimelineBarView` scroll interception (`requestDisallowInterceptTouchEvent`), parsed real `modifiedTime` timestamps into 30-min slots sorted chronologically, added `VideoView` `OnErrorListener`/`OnPreparedListener`, wired PC Host Pairing & Imou OpenAPI to auto-import discovered cameras into the Live tab, added OpenAPI region selector, and added 1-tap `rclone.conf` credential auto-fill.
+- **PC UX Polish**: Displayed real local LAN pairing URL (`http://<lan-ip>:<port>`), merged Imou OpenAPI cameras by serial instead of overwriting manual RTSP cameras, stopped background `<video>` streams on tab switch, persisted `EN/VI` language in `config.json`, and added real `javac` Android compilation to GitHub Actions CI.
+
 ## [1.2.1] - 2026-11-28
 ### Fixed & Improved
 - **Windows WebView2 Native Live Video (`/api/live/mp4/:cam_id`)**: Added low-latency fragmented MP4 (`frag_keyframe+empty_moov+default_base_moof`) live streaming so live cameras play natively in Windows WebView2/Chrome/Edge/Android with zero JS player dependencies.

@@ -136,19 +136,25 @@ impl ArchiverEngine {
                         status_clone.write().await.active_workers += 1;
                         let out_dir = std::env::temp_dir().join("imou_cloud_studio_staging");
                         let _ = tokio::fs::create_dir_all(&out_dir).await;
-                        let safe_name: String = cam
-                            .name
+                        let safe_id: String = cam
+                            .id
                             .chars()
                             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                             .collect();
                         let stamp = Utc::now().format("%Y-%m-%d_%H-%M-%S");
-                        let out_file: PathBuf = out_dir.join(format!("{safe_name}_{stamp}.mp4"));
+                        let out_file: PathBuf = out_dir.join(format!("{safe_id}_{stamp}.mp4"));
 
-                        let rec_ok = Command::new("ffmpeg")
+                        let mut ff = Command::new("ffmpeg");
+                        #[cfg(windows)]
+                        ff.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+                        ff.kill_on_drop(true);
+                        let rec_ok = ff
                             .args([
                                 "-hide_banner",
                                 "-loglevel",
                                 "error",
+                                "-rw_timeout",
+                                "15000000",
                                 "-rtsp_transport",
                                 "tcp",
                                 "-i",
@@ -168,11 +174,23 @@ impl ArchiverEngine {
                             .unwrap_or(false);
 
                         if rec_ok && running_clone.load(Ordering::SeqCst) && cfg_clone.drive.enabled {
-                            if let Ok((tok, _)) = refresh_access_token(&cfg_clone.drive).await {
-                                if upload_mp4_to_drive(&tok, &cfg_clone.drive.folder_id, &out_file).await.is_ok() {
-                                    let mut st = status_clone.write().await;
-                                    st.uploaded_segments += 1;
-                                    st.last_event = format!("Archived {} -> Google Drive", cam.name);
+                            match refresh_access_token(&cfg_clone.drive).await {
+                                Ok((tok, _)) => {
+                                    match upload_mp4_to_drive(&tok, &cfg_clone.drive.folder_id, &out_file).await {
+                                        Ok(()) => {
+                                            let mut st = status_clone.write().await;
+                                            st.uploaded_segments += 1;
+                                            st.last_event = format!("Archived {} -> Google Drive", cam.name);
+                                        }
+                                        Err(e) => {
+                                            status_clone.write().await.last_event =
+                                                format!("Upload failed for {}: {}", cam.name, e);
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    status_clone.write().await.last_event =
+                                        format!("Drive auth failed (re-sign in): {}", e);
                                 }
                             }
                         }

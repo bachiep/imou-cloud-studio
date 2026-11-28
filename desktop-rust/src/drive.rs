@@ -78,6 +78,7 @@ pub async fn start_drive_oauth_loopback(
     };
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     let redirect_uri = format!("http://127.0.0.1:{port}/oauth/callback");
+    let expected_state = uuid::Uuid::new_v4().simple().to_string();
 
     let mut auth_url = Url::parse("https://accounts.google.com/o/oauth2/v2/auth").unwrap();
     auth_url
@@ -85,9 +86,10 @@ pub async fn start_drive_oauth_loopback(
         .append_pair("client_id", cid)
         .append_pair("redirect_uri", &redirect_uri)
         .append_pair("response_type", "code")
-        .append_pair("scope", "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly")
+        .append_pair("scope", "https://www.googleapis.com/auth/drive")
         .append_pair("access_type", "offline")
-        .append_pair("prompt", "consent");
+        .append_pair("prompt", "consent")
+        .append_pair("state", &expected_state);
 
     if let Err(e) = open::that(auth_url.as_str()) {
         return DriveOAuthOutcome {
@@ -100,43 +102,58 @@ pub async fn start_drive_oauth_loopback(
         };
     }
 
-    let accept = tokio::time::timeout(Duration::from_secs(180), listener.accept()).await;
-    let (mut stream, _) = match accept {
-        Ok(Ok(pair)) => pair,
-        _ => {
-            return DriveOAuthOutcome {
-                ok: false,
-                message: "Timed out waiting for Google Sign-In in browser (180s).".to_string(),
-                refresh_token: String::new(),
-                access_token: String::new(),
-                token_expiry_ms: 0,
-                folder_id: String::new(),
-            }
+    // Loop accept() so browser preconnects or /favicon.ico requests don't abort the OAuth callback
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+    let mut code = String::new();
+    let mut state_ok = false;
+    while tokio::time::Instant::now() < deadline {
+        let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let (mut stream, _) = match tokio::time::timeout(rem, listener.accept()).await {
+            Ok(Ok(pair)) => pair,
+            _ => break,
+        };
+        let mut buf = vec![0u8; 4096];
+        let n = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut buf))
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .unwrap_or(0);
+        if n == 0 {
+            continue;
         }
-    };
+        let req_text = String::from_utf8_lossy(&buf[..n]);
+        let first_line = req_text.lines().next().unwrap_or("");
+        let req_target = first_line.split_whitespace().nth(1).unwrap_or("/");
+        if !req_target.starts_with("/oauth/callback") {
+            let _ = stream
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await;
+            continue;
+        }
+        let parsed_cb = Url::parse(&format!("http://127.0.0.1{req_target}")).ok();
+        code = parsed_cb
+            .as_ref()
+            .and_then(|u| u.query_pairs().find(|(k, _)| k == "code").map(|(_, v)| v.to_string()))
+            .unwrap_or_default();
+        let cb_state = parsed_cb
+            .as_ref()
+            .and_then(|u| u.query_pairs().find(|(k, _)| k == "state").map(|(_, v)| v.to_string()))
+            .unwrap_or_default();
+        state_ok = !code.is_empty() && cb_state == expected_state;
 
-    let mut buf = vec![0u8; 4096];
-    let n = stream.read(&mut buf).await.unwrap_or(0);
-    let req_text = String::from_utf8_lossy(&buf[..n]);
-    let first_line = req_text.lines().next().unwrap_or("");
-    let req_target = first_line.split_whitespace().nth(1).unwrap_or("/");
-    let parsed_cb = Url::parse(&format!("http://127.0.0.1{req_target}")).ok();
-    let code = parsed_cb
-        .as_ref()
-        .and_then(|u| u.query_pairs().find(|(k, _)| k == "code").map(|(_, v)| v.to_string()))
-        .unwrap_or_default();
+        let html_resp = if state_ok {
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style='font-family:sans-serif;text-align:center;padding:48px'><h2>Google Drive Connected!</h2><p>You can close this tab and return to Imou Cloud Studio.</p></body></html>"
+        } else {
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style='font-family:sans-serif;text-align:center;padding:48px'><h2>Sign-In Cancelled or Invalid State</h2><p>Return to Imou Cloud Studio to try again.</p></body></html>"
+        };
+        let _ = stream.write_all(html_resp.as_bytes()).await;
+        break;
+    }
 
-    let html_resp = if !code.is_empty() {
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style='font-family:sans-serif;text-align:center;padding:48px'><h2>Google Drive Connected!</h2><p>You can close this tab and return to Imou Cloud Studio.</p></body></html>"
-    } else {
-        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style='font-family:sans-serif;text-align:center;padding:48px'><h2>Sign-In Cancelled</h2><p>Return to Imou Cloud Studio to try again.</p></body></html>"
-    };
-    let _ = stream.write_all(html_resp.as_bytes()).await;
-
-    if code.is_empty() {
+    if !state_ok || code.is_empty() {
         return DriveOAuthOutcome {
             ok: false,
-            message: "Google Sign-In was cancelled or returned no code.".to_string(),
+            message: "Google Sign-In was cancelled, timed out, or failed CSRF state verification.".to_string(),
             refresh_token: String::new(),
             access_token: String::new(),
             token_expiry_ms: 0,
@@ -261,45 +278,62 @@ async fn ensure_drive_folder(client: &Client, access_token: &str, folder_name: &
 }
 
 pub async fn list_archived_mp4s(cfg: &DriveConfig) -> Result<Vec<DriveFileItem>, String> {
+    list_archived_mp4s_paginated(cfg, 2).await
+}
+
+/// Paginated Google Drive MP4 listing (`nextPageToken`) so cleanup never misses older files beyond 100 items.
+pub async fn list_archived_mp4s_paginated(cfg: &DriveConfig, max_pages: usize) -> Result<Vec<DriveFileItem>, String> {
     let (token, _) = refresh_access_token(cfg).await?;
     let client = Client::builder().timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
-    let q = if !cfg.folder_id.is_empty() {
-        format!("'{}' in parents and mimeType='video/mp4' and trashed=false", cfg.folder_id)
+    let safe_folder = cfg.folder_id.trim().replace('\'', "");
+    let q = if !safe_folder.is_empty() {
+        format!("'{safe_folder}' in parents and mimeType='video/mp4' and trashed=false")
     } else {
         "mimeType='video/mp4' and trashed=false".to_string()
     };
-    let resp = client
-        .get("https://www.googleapis.com/drive/v3/files")
-        .bearer_auth(&token)
-        .query(&[
+    let mut out = Vec::new();
+    let mut page_token = String::new();
+    for _ in 0..max_pages.max(1) {
+        let mut params: Vec<(&str, &str)> = vec![
             ("q", q.as_str()),
             ("orderBy", "modifiedTime desc"),
             ("pageSize", "100"),
-            ("fields", "files(id,name,size,modifiedTime)"),
+            ("fields", "nextPageToken,files(id,name,size,modifiedTime)"),
             ("supportsAllDrives", "true"),
             ("includeItemsFromAllDrives", "true"),
-        ])
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("Drive list failed (HTTP {})", resp.status().as_u16()));
-    }
-    let j: Value = resp.json().await.map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    if let Some(arr) = j.get("files").and_then(|v| v.as_array()) {
-        for f in arr {
-            let id = f.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let name = f.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let size_bytes = f
-                .get("size")
-                .and_then(|v| v.as_str())
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(0);
-            let modified_time = f.get("modifiedTime").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if !id.is_empty() {
-                out.push(DriveFileItem { id, name, size_bytes, modified_time });
+        ];
+        if !page_token.is_empty() {
+            params.push(("pageToken", page_token.as_str()));
+        }
+        let resp = client
+            .get("https://www.googleapis.com/drive/v3/files")
+            .bearer_auth(&token)
+            .query(&params)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("Drive list failed (HTTP {})", resp.status().as_u16()));
+        }
+        let j: Value = resp.json().await.map_err(|e| e.to_string())?;
+        if let Some(arr) = j.get("files").and_then(|v| v.as_array()) {
+            for f in arr {
+                let id = f.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let name = f.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let size_bytes = f
+                    .get("size")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let modified_time = f.get("modifiedTime").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if !id.is_empty() {
+                    out.push(DriveFileItem { id, name, size_bytes, modified_time });
+                }
             }
+        }
+        match j.get("nextPageToken").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            Some(tok) => page_token = tok.to_string(),
+            None => break,
         }
     }
     Ok(out)
@@ -348,7 +382,7 @@ pub async fn cleanup_drive_files(
     older_than_days: Option<i64>,
 ) -> Result<DriveCleanupResult, String> {
     let (token, _) = refresh_access_token(cfg).await?;
-    let files = list_archived_mp4s(cfg).await?;
+    let files = list_archived_mp4s_paginated(cfg, 20).await?;
     let cutoff = older_than_days.map(|d| Utc::now() - chrono::Duration::days(d.max(1)));
     let date_filter = target_date_ymd.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
 

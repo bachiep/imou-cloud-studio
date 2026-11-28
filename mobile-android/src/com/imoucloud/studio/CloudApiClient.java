@@ -129,10 +129,21 @@ public final class CloudApiClient {
             if (arr != null) {
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject c = arr.optJSONObject(i);
-                    if (c != null) cams.add(c.optString("name", "Camera"));
+                    if (c == null) continue;
+                    String name = c.optString("name", "Camera " + (i + 1));
+                    String brand = c.optString("brand", "PC-Host");
+                    String hlsPath = c.optString("liveHlsPath", "");
+                    String liveUrl = !hlsPath.isEmpty()
+                        ? (clean + hlsPath + (!token.isEmpty() ? ("?token=" + URLEncoder.encode(token, "UTF-8")) : ""))
+                        : "";
+                    JSONObject row = new JSONObject();
+                    row.put("name", name);
+                    row.put("brand", brand);
+                    row.put("url", liveUrl);
+                    cams.add(row.toString());
                 }
             }
-            return new SimpleResult(true, "Paired with PC Host (" + cams.size() + " camera(s)).", cams);
+            return new SimpleResult(true, "Paired with PC Host (" + cams.size() + " camera(s) imported).", cams);
         } catch (Throwable t) {
             return new SimpleResult(false, "PC Host unreachable: " + t.getMessage(), new ArrayList<>());
         }
@@ -234,18 +245,30 @@ public final class CloudApiClient {
     }
 
     public static List<DriveFileRow> listDriveMp4s(String accessToken) {
+        return listDriveMp4s(accessToken, 2);
+    }
+
+    public static List<DriveFileRow> listDriveMp4s(String accessToken, int maxPages) {
         List<DriveFileRow> out = new ArrayList<>();
         try {
             if (accessToken.isEmpty()) return out;
             String q = URLEncoder.encode("mimeType='video/mp4' and trashed=false", "UTF-8");
-            String url = "https://www.googleapis.com/drive/v3/files?q=" + q
-                + "&orderBy=modifiedTime%20desc&pageSize=60&fields=files(id,name,size,modifiedTime)&supportsAllDrives=true&includeItemsFromAllDrives=true";
-            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(10_000);
-            conn.setRequestProperty("Authorization", "Bearer " + accessToken);
-            if (conn.getResponseCode() == 200) {
-                JSONArray arr = new JSONObject(readBody(conn)).optJSONArray("files");
+            String pageToken = "";
+            for (int page = 0; page < Math.max(1, maxPages); page++) {
+                String url = "https://www.googleapis.com/drive/v3/files?q=" + q
+                    + "&orderBy=modifiedTime%20desc&pageSize=100&fields=nextPageToken,files(id,name,size,modifiedTime)&supportsAllDrives=true&includeItemsFromAllDrives=true"
+                    + (!pageToken.isEmpty() ? ("&pageToken=" + URLEncoder.encode(pageToken, "UTF-8")) : "");
+                HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(10_000);
+                conn.setRequestProperty("Authorization", "Bearer " + accessToken);
+                if (conn.getResponseCode() != 200) {
+                    conn.disconnect();
+                    break;
+                }
+                JSONObject root = new JSONObject(readBody(conn));
+                conn.disconnect();
+                JSONArray arr = root.optJSONArray("files");
                 if (arr != null) {
                     for (int i = 0; i < arr.length(); i++) {
                         JSONObject f = arr.optJSONObject(i);
@@ -258,9 +281,33 @@ public final class CloudApiClient {
                         ));
                     }
                 }
+                pageToken = root.optString("nextPageToken", "");
+                if (pageToken.isEmpty()) break;
             }
         } catch (Throwable ignored) {}
         return out;
+    }
+
+    public static String[] parseRcloneConf(String raw) {
+        String cid = "";
+        String csec = "";
+        String rt = "";
+        if (raw != null) {
+            for (String line : raw.split("\\r?\\n")) {
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String k = line.substring(0, eq).trim().toLowerCase(Locale.US);
+                String v = line.substring(eq + 1).trim();
+                if ("client_id".equals(k)) cid = v;
+                else if ("client_secret".equals(k)) csec = v;
+                else if ("token".equals(k) && v.startsWith("{")) {
+                    try {
+                        rt = new JSONObject(v).optString("refresh_token", "");
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        return new String[]{cid, csec, rt};
     }
 
     public static SimpleResult cleanupDriveByDate(String accessToken, String ymdFilter) {
@@ -268,7 +315,7 @@ public final class CloudApiClient {
             if (accessToken.isEmpty() || ymdFilter.trim().isEmpty()) {
                 return new SimpleResult(false, "Enter date YYYY-MM-DD to clean up.", new ArrayList<>());
             }
-            List<DriveFileRow> files = listDriveMp4s(accessToken);
+            List<DriveFileRow> files = listDriveMp4s(accessToken, 15);
             int deleted = 0;
             long freed = 0;
             for (DriveFileRow f : files) {

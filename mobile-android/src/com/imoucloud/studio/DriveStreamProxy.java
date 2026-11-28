@@ -192,23 +192,34 @@ public final class DriveStreamProxy {
             }
         }
         try {
-            String primary = "https://drive.usercontent.google.com/download?id="
-                + URLEncoder.encode(fileId, "UTF-8") + "&export=download&confirm=t";
-            HttpURLConnection conn = (HttpURLConnection) new URL(primary).openConnection();
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(20_000);
-            if (!accessToken.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + accessToken);
-            if (!rangeHdr.isEmpty()) conn.setRequestProperty("Range", rangeHdr);
-            int code = conn.getResponseCode();
-            if (code == 200 || code == 206) {
-                String finalUrl = conn.getURL() != null ? conn.getURL().toString() : "";
-                if (!finalUrl.isEmpty() && !finalUrl.equals(primary) && finalUrl.contains("googleusercontent.com")) {
-                    cdnCache.put(fileId, new CachedCdn(finalUrl, System.currentTimeMillis() + CDN_TTL_MS));
+            String encId = URLEncoder.encode(fileId, "UTF-8");
+            String[] candidates = new String[]{
+                "https://www.googleapis.com/drive/v3/files/" + encId + "?alt=media&supportsAllDrives=true",
+                "https://drive.usercontent.google.com/download?id=" + encId + "&export=download&confirm=t"
+            };
+            for (String cand : candidates) {
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(cand).openConnection();
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(25_000);
+                    if (!accessToken.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + accessToken);
+                    if (!rangeHdr.isEmpty()) conn.setRequestProperty("Range", rangeHdr);
+                    int code = conn.getResponseCode();
+                    String ct = conn.getContentType() != null ? conn.getContentType().toLowerCase(Locale.US) : "";
+                    if ((code == 200 || code == 206) && !ct.startsWith("text/html")) {
+                        String finalUrl = conn.getURL() != null ? conn.getURL().toString() : "";
+                        if (!finalUrl.isEmpty() && !finalUrl.equals(cand) && finalUrl.contains("googleusercontent.com")) {
+                            cdnCache.put(fileId, new CachedCdn(finalUrl, System.currentTimeMillis() + CDN_TTL_MS));
+                        }
+                        return conn;
+                    }
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                    if (conn != null) try { conn.disconnect(); } catch (Throwable ignored2) {}
                 }
-                return conn;
             }
-            conn.disconnect();
         } catch (Throwable ignored) {
         }
         return null;

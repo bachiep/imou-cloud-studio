@@ -35,12 +35,25 @@ async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String>
     Ok(state.settings.read().await.clone())
 }
 
+fn detect_local_lan_ip() -> String {
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| {
+            s.connect("8.8.8.8:80")?;
+            s.local_addr()
+        })
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|_| "127.0.0.1".to_string())
+}
+
 #[tauri::command]
 async fn get_runtime_info(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let port = *state.media_port.read().await;
     let cfg = state.settings.read().await.clone();
+    let lan_ip = detect_local_lan_ip();
     Ok(serde_json::json!({
         "mediaPort": port,
+        "lanIp": lan_ip,
+        "lanUrl": format!("http://{lan_ip}:{port}"),
         "lanAuthToken": cfg.lan_auth_token,
         "version": env!("CARGO_PKG_VERSION"),
         "author": "pachipdz",
@@ -92,7 +105,12 @@ async fn cmd_imou_openapi_connect(
         cfg.imou.app_id = app_id;
         cfg.imou.app_secret = app_secret;
         cfg.imou.session_token = res.token.clone();
-        cfg.imou.cameras = res.cameras.clone();
+        // Merge discovered OpenAPI cameras without wiping existing manual RTSP/ONVIF cameras
+        for discovered in &res.cameras {
+            if !cfg.imou.cameras.iter().any(|c| !c.serial.is_empty() && c.serial == discovered.serial) {
+                cfg.imou.cameras.push(discovered.clone());
+            }
+        }
         let _ = save_settings(&cfg);
     }
     Ok(res)

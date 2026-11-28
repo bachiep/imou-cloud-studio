@@ -108,6 +108,9 @@ public final class TimelineBarView extends View {
         if (ev.getActionMasked() == MotionEvent.ACTION_DOWN
             || ev.getActionMasked() == MotionEvent.ACTION_MOVE
             || ev.getActionMasked() == MotionEvent.ACTION_UP) {
+            if (getParent() != null) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+            }
             float pad = dp(4f);
             float availW = Math.max(1f, getWidth() - pad * 2f);
             float ratio = Math.max(0f, Math.min(1f, (ev.getX() - pad) / availW));

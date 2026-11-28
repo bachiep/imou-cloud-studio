@@ -26,7 +26,18 @@
     el.className = "status-msg " + (ok ? "ok" : "err");
   }
 
+  function redactRtsp(u) {
+    return String(u || "").replace(/(rtsp[s]?:\/\/[^:@\/\s]+:)([^@\/\s]+)(@)/i, "$1***$3");
+  }
+
+  function stopLiveGridVideos() {
+    document.querySelectorAll("#cameraGrid video").forEach((v) => {
+      try { v.pause(); v.removeAttribute("src"); v.load(); } catch (_) {}
+    });
+  }
+
   function switchTab(name) {
+    if (name !== "cameras") stopLiveGridVideos();
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
     if (name === "cameras") {
@@ -48,9 +59,11 @@
     document.getElementById("brandTitle").textContent = name;
     document.title = name;
     document.documentElement.style.setProperty("--primary", accent);
+    document.documentElement.style.setProperty("--primary-hover", accent);
   }
 
   function renderCameras() {
+    stopLiveGridVideos();
     const grid = document.getElementById("cameraGrid");
     grid.style.gridTemplateColumns = `repeat(${gridCols}, minmax(0, 1fr))`;
     const cams = currentSettings?.imou?.cameras || [];
@@ -65,17 +78,18 @@
       const liveSrc = c.rtsp_url
         ? `http://127.0.0.1:${runtimeInfo.mediaPort}/api/live/mp4/${encodeURIComponent(c.id)}?token=${encodeURIComponent(runtimeInfo.lanAuthToken)}`
         : "";
+      const safeSub = c.serial || redactRtsp(c.rtsp_url) || "—";
       card.innerHTML = `
         <div class="cam-card-head">
           <strong>${escapeHtml(c.name || c.serial)}</strong>
           <div>
             <span class="badge">${escapeHtml((c.brand || c.source || "CAM").toUpperCase())}</span>
-            <button class="btn" style="padding:3px 8px;font-size:12px" data-fs="1" title="Fullscreen">[ ]</button>
+            ${liveSrc ? `<button class="btn" style="padding:3px 8px;font-size:12px" data-fs="1" title="Fullscreen">[ ]</button>` : ""}
           </div>
         </div>
-        ${liveSrc ? `<video class="video-player" style="max-height:220px;margin:6px 0" controls muted playsinline src="${escapeHtml(liveSrc)}"></video>` : ""}
-        <div class="muted" style="margin-bottom:8px;word-break:break-all">${escapeHtml(c.serial || c.rtsp_url || "—")}</div>
-        <button class="btn" data-remove="${escapeHtml(c.id)}">Remove</button>
+        ${liveSrc ? `<video class="video-player" style="max-height:220px;margin:6px 0" autoplay controls muted playsinline src="${escapeHtml(liveSrc)}"></video>` : ""}
+        <div class="muted" style="margin-bottom:8px;word-break:break-all">${escapeHtml(safeSub)}</div>
+        <button class="btn" data-remove="${escapeHtml(c.id)}">${currentLang === "vi" ? "Xóa" : "Remove"}</button>
       `;
       const vid = card.querySelector("video");
       const fsBtn = card.querySelector("[data-fs]");
@@ -84,9 +98,14 @@
       }
       card.querySelector("[data-remove]").onclick = async () => {
         if (!invoke) return;
-        const nextCams = await invoke("cmd_remove_camera", { camId: c.id });
-        currentSettings.imou.cameras = nextCams;
-        renderCameras();
+        if (!confirm(currentLang === "vi" ? `Xóa camera "${c.name || c.serial}"?` : `Remove camera "${c.name || c.serial}"?`)) return;
+        try {
+          const nextCams = await invoke("cmd_remove_camera", { camId: c.id });
+          currentSettings.imou.cameras = nextCams;
+          renderCameras();
+        } catch (err) {
+          setStatus("archiverStatus", String(err), false);
+        }
       };
       grid.appendChild(card);
     });
@@ -134,8 +153,8 @@
     try {
       const quota = await invoke("cmd_get_drive_quota").catch(() => null);
       const qb = document.getElementById("quotaBanner");
+      qb.classList.remove("hidden");
       if (quota && quota.limit_bytes > 0) {
-        qb.classList.remove("hidden");
         const usedGb = (quota.usage_bytes / (1024 ** 3)).toFixed(1);
         const limGb = (quota.limit_bytes / (1024 ** 3)).toFixed(1);
         const warn = quota.needs_cleanup
@@ -143,6 +162,9 @@
           : "";
         document.getElementById("quotaSummary").innerHTML =
           `<strong>Drive: ${usedGb} GB / ${limGb} GB (${quota.usage_percent}%)</strong><span class="${quota.needs_cleanup ? "status-msg err" : "muted"}">${warn}</span>`;
+      } else {
+        document.getElementById("quotaSummary").innerHTML =
+          `<span class="muted">${currentLang === "vi" ? "Quản lý & dọn dẹp dữ liệu Google Drive" : "Google Drive Storage & Cleanup"}</span>`;
       }
       const files = await invoke("cmd_list_drive_files");
       vaultFilesCache = Array.isArray(files) ? files : [];
@@ -157,8 +179,16 @@
     return String(s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   }
 
-  document.getElementById("btnLangEn").onclick = () => { currentLang = "en"; applyI18n(); };
-  document.getElementById("btnLangVi").onclick = () => { currentLang = "vi"; applyI18n(); };
+  async function setLangPersist(lang) {
+    currentLang = lang;
+    applyI18n();
+    if (invoke && currentSettings) {
+      currentSettings.language = lang;
+      await invoke("update_settings", { next: currentSettings }).catch(() => {});
+    }
+  }
+  document.getElementById("btnLangEn").onclick = () => setLangPersist("en");
+  document.getElementById("btnLangVi").onclick = () => setLangPersist("vi");
 
   document.querySelectorAll(".tab-btn").forEach((b) => {
     b.onclick = () => switchTab(b.dataset.tab);
@@ -306,6 +336,10 @@
       setStatus("cleanupStatus", currentLang === "vi" ? "Hãy chọn 1 ngày cụ thể hoặc nhập số ngày cũ hơn." : "Pick a date or enter older-than days.", false);
       return;
     }
+    const confirmMsg = currentLang === "vi"
+      ? `XÁC NHẬN XÓA VĨNH VIỄN video trên Google Drive (${ymd ? "ngày " + ymd : "cũ hơn " + older + " ngày"})? Không thể hoàn tác!`
+      : `PERMANENTLY DELETE Google Drive videos (${ymd ? "date " + ymd : "older than " + older + " days"})? This cannot be undone!`;
+    if (!confirm(confirmMsg)) return;
     setStatus("cleanupStatus", currentLang === "vi" ? "Đang dọn dẹp Google Drive..." : "Cleaning up Google Drive...", true);
     try {
       const res = await invoke("cmd_cleanup_drive_files", { targetDateYmd: ymd, olderThanDays: older });
@@ -368,10 +402,20 @@
 
   document.getElementById("btnSaveLan").onclick = async () => {
     if (!invoke || !currentSettings) return;
-    currentSettings.lan_bind_all = document.getElementById("chkLanBind").checked;
-    currentSettings.setup_completed = true;
-    await invoke("update_settings", { next: currentSettings });
-    alert(currentLang === "vi" ? "Đã lưu cấu hình mạng!" : "Network setting saved!");
+    try {
+      currentSettings.lan_bind_all = document.getElementById("chkLanBind").checked;
+      currentSettings.setup_completed = true;
+      await invoke("update_settings", { next: currentSettings });
+      setStatus(
+        "lanStatus",
+        currentLang === "vi"
+          ? "Đã lưu! Khởi động lại ứng dụng để áp dụng cổng LAN (và cho phép Windows Firewall nếu cần)."
+          : "Saved! Restart the app to apply LAN bind changes (and allow port in Windows Firewall).",
+        true
+      );
+    } catch (err) {
+      setStatus("lanStatus", String(err), false);
+    }
   };
 
   async function init() {
@@ -390,7 +434,7 @@
     document.getElementById("drvFolder").value = currentSettings.drive.folder_name || "ImouCloudStudio";
     document.getElementById("tgChatId").value = currentSettings.telegram.chat_id || "";
     document.getElementById("tgTopicId").value = currentSettings.telegram.topic_id || "";
-    document.getElementById("pairPort").textContent = String(runtimeInfo.mediaPort);
+    document.getElementById("pairLanUrl").textContent = runtimeInfo.lanUrl || (`http://127.0.0.1:${runtimeInfo.mediaPort}`);
     document.getElementById("pairToken").textContent = runtimeInfo.lanAuthToken || "";
     document.getElementById("chkLanBind").checked = !!currentSettings.lan_bind_all;
     const rec = await invoke("cmd_get_device_profile").catch(() => null);
