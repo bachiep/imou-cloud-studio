@@ -2,6 +2,13 @@
 
 All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**, MIT License) are documented in this file.
 
+## [1.1.0] - 2026-11-28
+### Added
+- **24/7 Background Archiver Engine (Rust)**: Added `desktop-rust/src/archiver.rs` with Start/Stop UI controls, device-aware concurrency semaphore, FFmpeg RTSP→MP4 `+faststart` segmenting, resumable Drive v3 upload, and automatic Telegram notification when Drive quota reaches `>= 80%`.
+- **Full Android Public App Upgrade (`ImouCloudStudio-Public.apk`)**: Added `DriveStreamProxy.java` (10-min CDN redirect cache + 4 MiB async read-ahead), inline `VideoView` Drive playback, `>= 80%` Drive cleanup advisor, 1-click Smart LAN ONVIF camera discovery, and hardware CPU profile readout.
+- **Automated Dual Release CI**: Added `.github/workflows/release.yml` to automatically build and publish BOTH `ImouCloudStudio-PC-Windows-x64.exe` and `ImouCloudStudio-Public.apk` on every `v*` tag.
+- **Expanded Setup Guide**: Step-by-step instructions for creating a free Google Cloud OAuth Client ID (EN/VI).
+
 ## [1.0.0] - 2026-11-28
 ### Added
 - **PC Edition (Rust + Tauri v2)**: Lightweight native desktop app (~10 MB binary, low RAM) with bilingual **EN / VI** Setup Wizard and Dashboard.

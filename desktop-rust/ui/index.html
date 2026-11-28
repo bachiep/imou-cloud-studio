@@ -140,8 +140,12 @@
       <div class="card">
         <div class="section-head">
           <h2 data-i18n="cams_title">Connected Cameras</h2>
-          <button id="btnGoAddCam" class="btn" data-i18n="btn_add_more">+ Add Camera</button>
+          <div class="form-row" style="margin:0">
+            <button id="btnToggleArchiver" class="btn primary" data-i18n="btn_start_archiver">Start 24/7 Archiver</button>
+            <button id="btnGoAddCam" class="btn" data-i18n="btn_add_more">+ Add Camera</button>
+          </div>
         </div>
+        <div id="archiverStatus" class="status-msg muted" style="margin-bottom:10px"></div>
         <div id="cameraGrid" class="cam-grid"></div>
       </div>
     </section>

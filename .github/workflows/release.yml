@@ -1,0 +1,58 @@
+name: Release — Build Windows EXE & Android Public APK
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    name: Build Windows PC EXE (Rust + Tauri v2)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release executable
+        working-directory: desktop-rust
+        run: |
+          cargo test
+          cargo build --release
+          Copy-Item target\release\imou-cloud-studio.exe ..\ImouCloudStudio-PC-Windows-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-pc-exe
+          path: ImouCloudStudio-PC-Windows-x64.exe
+
+  build-android-apk:
+    name: Build Android Public APK
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build & sign public APK (0 embedded secrets)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File mobile-android\scripts\build-apk.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-public-apk
+          path: mobile-android/dist/ImouCloudStudio-Public.apk
+
+  publish-release:
+    needs: [build-windows-exe, build-android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish GitHub Release with EXE & APK
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/ImouCloudStudio-PC-Windows-x64.exe
+            release-assets/ImouCloudStudio-Public.apk

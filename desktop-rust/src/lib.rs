@@ -1,8 +1,11 @@
+pub mod archiver;
 pub mod config;
 pub mod drive;
 pub mod imou;
 pub mod media_proxy;
 pub mod telegram;
+
+use archiver::{ArchiverEngine, ArchiverStatus};
 
 use config::{
     load_settings, recommended_concurrency_for_device, save_settings, AppSettings, CameraEntry,
@@ -24,6 +27,7 @@ use tokio::sync::RwLock;
 pub struct AppState {
     pub settings: Arc<RwLock<AppSettings>>,
     pub media_port: Arc<RwLock<u16>>,
+    pub archiver: ArchiverEngine,
 }
 
 #[tauri::command]
@@ -209,6 +213,21 @@ async fn cmd_get_device_profile() -> Result<DeviceHardwareRecommendation, String
 }
 
 #[tauri::command]
+async fn cmd_archiver_status(state: State<'_, AppState>) -> Result<ArchiverStatus, String> {
+    Ok(state.archiver.get_status().await)
+}
+
+#[tauri::command]
+async fn cmd_archiver_toggle(state: State<'_, AppState>, start: bool) -> Result<ArchiverStatus, String> {
+    if start {
+        Ok(state.archiver.start(Arc::clone(&state.settings)).await)
+    } else {
+        state.archiver.stop().await;
+        Ok(state.archiver.get_status().await)
+    }
+}
+
+#[tauri::command]
 async fn cmd_test_telegram(
     state: State<'_, AppState>,
     bot_token: String,
@@ -240,6 +259,7 @@ pub fn run() {
         .manage(AppState {
             settings,
             media_port,
+            archiver: ArchiverEngine::new(),
         })
         .setup(move |_app| {
             tauri::async_runtime::spawn(async move {
@@ -263,6 +283,8 @@ pub fn run() {
             cmd_cleanup_drive_files,
             cmd_discover_lan_cameras,
             cmd_get_device_profile,
+            cmd_archiver_status,
+            cmd_archiver_toggle,
             cmd_test_telegram
         ])
         .run(tauri::generate_context!())

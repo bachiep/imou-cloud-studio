@@ -163,6 +163,160 @@ public final class CloudApiClient {
         }
     }
 
+    public static final class DriveFileRow {
+        public final String id;
+        public final String name;
+        public final long sizeBytes;
+        public final String modifiedTime;
+        public DriveFileRow(String id, String name, long sizeBytes, String modifiedTime) {
+            this.id = id;
+            this.name = name;
+            this.sizeBytes = sizeBytes;
+            this.modifiedTime = modifiedTime;
+        }
+    }
+
+    public static final class DriveQuotaState {
+        public final long limitBytes;
+        public final long usageBytes;
+        public final double usagePercent;
+        public final boolean needsCleanup;
+        public DriveQuotaState(long limitBytes, long usageBytes) {
+            this.limitBytes = limitBytes;
+            this.usageBytes = usageBytes;
+            this.usagePercent = limitBytes > 0 ? Math.round((usageBytes * 1000.0) / limitBytes) / 10.0 : 0.0;
+            this.needsCleanup = this.usagePercent >= 80.0;
+        }
+    }
+
+    public static String fetchDriveAccessToken(String clientId, String clientSecret, String refreshToken) {
+        try {
+            if (clientId.isEmpty() || refreshToken.isEmpty()) return "";
+            String form = "grant_type=refresh_token"
+                + "&client_id=" + URLEncoder.encode(clientId.trim(), "UTF-8")
+                + "&client_secret=" + URLEncoder.encode(clientSecret.trim(), "UTF-8")
+                + "&refresh_token=" + URLEncoder.encode(refreshToken.trim(), "UTF-8");
+            HttpURLConnection conn = (HttpURLConnection) new URL("https://oauth2.googleapis.com/token").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(8000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(form.getBytes(StandardCharsets.UTF_8));
+            }
+            if (conn.getResponseCode() == 200) {
+                JSONObject j = new JSONObject(readBody(conn));
+                return j.optString("access_token", "");
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    public static DriveQuotaState fetchDriveQuota(String accessToken) {
+        try {
+            if (accessToken.isEmpty()) return new DriveQuotaState(0, 0);
+            HttpURLConnection conn = (HttpURLConnection) new URL("https://www.googleapis.com/drive/v3/about?fields=storageQuota(limit,usage)").openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(8000);
+            conn.setRequestProperty("Authorization", "Bearer " + accessToken);
+            if (conn.getResponseCode() == 200) {
+                JSONObject sq = new JSONObject(readBody(conn)).optJSONObject("storageQuota");
+                if (sq != null) {
+                    return new DriveQuotaState(
+                        Long.parseLong(sq.optString("limit", "0")),
+                        Long.parseLong(sq.optString("usage", "0"))
+                    );
+                }
+            }
+        } catch (Throwable ignored) {}
+        return new DriveQuotaState(0, 0);
+    }
+
+    public static List<DriveFileRow> listDriveMp4s(String accessToken) {
+        List<DriveFileRow> out = new ArrayList<>();
+        try {
+            if (accessToken.isEmpty()) return out;
+            String q = URLEncoder.encode("mimeType='video/mp4' and trashed=false", "UTF-8");
+            String url = "https://www.googleapis.com/drive/v3/files?q=" + q
+                + "&orderBy=modifiedTime%20desc&pageSize=60&fields=files(id,name,size,modifiedTime)&supportsAllDrives=true&includeItemsFromAllDrives=true";
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(10_000);
+            conn.setRequestProperty("Authorization", "Bearer " + accessToken);
+            if (conn.getResponseCode() == 200) {
+                JSONArray arr = new JSONObject(readBody(conn)).optJSONArray("files");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject f = arr.optJSONObject(i);
+                        if (f == null) continue;
+                        out.add(new DriveFileRow(
+                            f.optString("id", ""),
+                            f.optString("name", ""),
+                            Long.parseLong(f.optString("size", "0")),
+                            f.optString("modifiedTime", "")
+                        ));
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    public static SimpleResult cleanupDriveByDate(String accessToken, String ymdFilter) {
+        try {
+            if (accessToken.isEmpty() || ymdFilter.trim().isEmpty()) {
+                return new SimpleResult(false, "Enter date YYYY-MM-DD to clean up.", new ArrayList<>());
+            }
+            List<DriveFileRow> files = listDriveMp4s(accessToken);
+            int deleted = 0;
+            long freed = 0;
+            for (DriveFileRow f : files) {
+                if (f.modifiedTime.startsWith(ymdFilter.trim()) || f.name.contains(ymdFilter.trim())) {
+                    HttpURLConnection conn = (HttpURLConnection) new URL("https://www.googleapis.com/drive/v3/files/" + f.id + "?supportsAllDrives=true").openConnection();
+                    conn.setRequestMethod("DELETE");
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(10_000);
+                    conn.setRequestProperty("Authorization", "Bearer " + accessToken);
+                    int code = conn.getResponseCode();
+                    if (code < 300 || code == 404) {
+                        deleted++;
+                        freed += f.sizeBytes;
+                    }
+                    conn.disconnect();
+                }
+            }
+            return new SimpleResult(true, String.format(Locale.US, "Deleted %d file(s), freed %.1f MB.", deleted, freed / (1024.0 * 1024.0)), new ArrayList<>());
+        } catch (Throwable t) {
+            return new SimpleResult(false, "Cleanup error: " + t.getMessage(), new ArrayList<>());
+        }
+    }
+
+    public static List<String> discoverLanCamerasOnvif() {
+        List<String> found = new ArrayList<>();
+        try (java.net.DatagramSocket sock = new java.net.DatagramSocket()) {
+            sock.setBroadcast(true);
+            sock.setSoTimeout(1500);
+            String probe = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><e:Envelope xmlns:e=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:w=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\" xmlns:d=\"http://schemas.xmlsoap.org/ws/2005/04/discovery\" xmlns:dn=\"http://www.onvif.org/ver10/network/wsdl\"><e:Header><w:MessageID>uuid:" + UUID.randomUUID() + "</w:MessageID><w:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To><w:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>";
+            byte[] data = probe.getBytes(StandardCharsets.UTF_8);
+            sock.send(new java.net.DatagramPacket(data, data.length, java.net.InetAddress.getByName("239.255.255.250"), 3702));
+            long end = System.currentTimeMillis() + 1600L;
+            byte[] buf = new byte[4096];
+            while (System.currentTimeMillis() < end) {
+                try {
+                    java.net.DatagramPacket pkt = new java.net.DatagramPacket(buf, buf.length);
+                    sock.receive(pkt);
+                    String ip = pkt.getAddress().getHostAddress();
+                    String entry = ip + " (ONVIF/Imou)";
+                    if (!found.contains(entry)) found.add(entry);
+                } catch (java.net.SocketTimeoutException ste) {
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return found;
+    }
+
     public static SimpleResult testDriveRefreshToken(String clientId, String clientSecret, String refreshToken) {
         try {
             if (clientId.isEmpty() || refreshToken.isEmpty()) {

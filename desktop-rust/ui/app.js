@@ -114,6 +114,23 @@
   document.querySelectorAll(".tab-btn").forEach((b) => {
     b.onclick = () => switchTab(b.dataset.tab);
   });
+  let archiverRunning = false;
+  async function refreshArchiverStatus() {
+    if (!invoke) return;
+    const st = await invoke("cmd_archiver_status").catch(() => null);
+    if (!st) return;
+    archiverRunning = !!st.running;
+    const btn = document.getElementById("btnToggleArchiver");
+    if (btn) btn.textContent = archiverRunning ? t("btn_stop_archiver") : t("btn_start_archiver");
+    setStatus("archiverStatus", `${st.last_event} · Workers: ${st.active_workers} · Uploaded: ${st.uploaded_segments}`, st.running || st.ffmpeg_available);
+  }
+
+  document.getElementById("btnToggleArchiver").onclick = async () => {
+    if (!invoke) return;
+    await invoke("cmd_archiver_toggle", { start: !archiverRunning });
+    refreshArchiverStatus();
+  };
+
   document.getElementById("btnGoAddCam").onclick = () => switchTab("wizard");
   document.getElementById("btnRefreshVault").onclick = () => loadVault();
 
