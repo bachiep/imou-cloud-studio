@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Imou Cloud Studio</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <strong>Imou Cloud Studio</strong>
+      <span class="badge">v1.0 · by pachipdz</span>
+    </div>
+    <nav class="nav-tabs" id="mainNav">
+      <button class="tab-btn active" data-tab="wizard" data-i18n="nav_setup">Setup</button>
+      <button class="tab-btn" data-tab="cameras" data-i18n="nav_cameras">Cameras</button>
+      <button class="tab-btn" data-tab="vault" data-i18n="nav_vault">Drive Vault</button>
+      <button class="tab-btn" data-tab="pair" data-i18n="nav_pair">Mobile Pair</button>
+    </nav>
+    <div class="lang-switch">
+      <button id="btnLangEn" class="lang-btn">EN</button>
+      <button id="btnLangVi" class="lang-btn">VI</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: Guided Setup Wizard -->
+    <section id="tab-wizard" class="tab-panel active">
+      <div class="card">
+        <h2 data-i18n="wiz_title">Welcome to Imou Cloud Studio</h2>
+        <p class="muted" data-i18n="wiz_sub">Connect your own Imou cameras, Google Drive, and optional Telegram Bot. All credentials stay 100% local on your computer.</p>
+
+        <!-- Step 1: Imou Cameras -->
+        <div class="section-block">
+          <div class="section-head">
+            <h3 data-i18n="step1_title">1. Connect Imou Cameras</h3>
+            <div class="seg-track" id="imouModeTabs">
+              <button class="seg-btn active" data-mode="account" data-i18n="mode_account">Imou Account</button>
+              <button class="seg-btn" data-mode="openapi" data-i18n="mode_openapi">OpenAPI</button>
+              <button class="seg-btn" data-mode="rtsp" data-i18n="mode_rtsp">Manual RTSP</button>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label data-i18n="region_lbl">Region</label>
+            <select id="imouRegion">
+              <option value="sg">Asia-Pacific (Singapore · openapi-sg)</option>
+              <option value="or">Americas (US · openapi-or)</option>
+              <option value="fk">Europe (Frankfurt · openapi-fk)</option>
+            </select>
+          </div>
+
+          <div id="imouForm-account" class="imou-mode-form">
+            <div class="grid-2">
+              <input id="accId" type="text" data-i18n-placeholder="ph_email" placeholder="Imou Email or Phone" />
+              <input id="accPass" type="password" data-i18n-placeholder="ph_pass" placeholder="Password" />
+            </div>
+            <button id="btnImouAccountLogin" class="btn primary" data-i18n="btn_signin_imou">Sign In to Imou</button>
+          </div>
+
+          <div id="imouForm-openapi" class="imou-mode-form hidden">
+            <div class="grid-2">
+              <input id="openAppId" type="text" placeholder="Imou OpenAPI AppId (open.imoulife.com)" />
+              <input id="openAppSecret" type="password" placeholder="Imou OpenAPI AppSecret" />
+            </div>
+            <button id="btnImouOpenApi" class="btn primary" data-i18n="btn_connect_openapi">Connect & Discover Cameras</button>
+          </div>
+
+          <div id="imouForm-rtsp" class="imou-mode-form hidden">
+            <div class="grid-2">
+              <input id="rtspName" type="text" data-i18n-placeholder="ph_cam_name" placeholder="Camera Name (e.g. Front Gate)" />
+              <input id="rtspSerial" type="text" placeholder="Serial / Device ID (optional)" />
+            </div>
+            <div class="grid-2">
+              <input id="rtspUrl" type="text" placeholder="rtsp://admin:SafetyCode@192.168.1.50:554/cam/realmonitor?channel=1&subtype=0" />
+              <input id="rtspSafety" type="password" placeholder="Safety Code (optional)" />
+            </div>
+            <div class="form-row">
+              <button id="btnAddRtsp" class="btn primary" data-i18n="btn_add_cam">Test & Add Camera</button>
+              <button id="btnSmartScanLan" class="btn" data-i18n="btn_smart_scan">Smart Scan LAN Cameras</button>
+            </div>
+            <div id="discoveredLanList" class="vault-list"></div>
+          </div>
+          <div id="imouStatus" class="status-msg"></div>
+        </div>
+
+        <!-- Step 2: Google Drive -->
+        <div class="section-block">
+          <h3 data-i18n="step2_title">2. Connect Your Google Drive</h3>
+          <div class="grid-2">
+            <input id="drvClientId" type="text" placeholder="Google OAuth Client ID (Desktop App)" />
+            <input id="drvClientSecret" type="password" placeholder="Google OAuth Client Secret" />
+          </div>
+          <div class="grid-2">
+            <input id="drvFolder" type="text" value="ImouCloudStudio" data-i18n-placeholder="ph_folder" placeholder="Drive Folder Name" />
+            <button id="btnDriveOAuth" class="btn primary" data-i18n="btn_drive_signin">Sign In with Google (Browser)</button>
+          </div>
+          <details class="rclone-box">
+            <summary data-i18n="rclone_toggle">Or import existing rclone.conf snippet</summary>
+            <textarea id="rcloneSnippet" rows="3" placeholder="[gdrive]&#10;client_id = ...&#10;token = {&quot;refresh_token&quot;:&quot;...&quot;}"></textarea>
+            <button id="btnImportRclone" class="btn" data-i18n="btn_import_rclone">Import rclone.conf</button>
+          </details>
+          <div id="driveStatus" class="status-msg"></div>
+        </div>
+
+        <!-- Step 3: Telegram Bot -->
+        <div class="section-block">
+          <h3 data-i18n="step3_title">3. Telegram Bot Alerts (Optional)</h3>
+          <div class="grid-3">
+            <input id="tgToken" type="password" placeholder="Bot Token (123456:ABC...)" />
+            <input id="tgChatId" type="text" placeholder="Chat ID (e.g. -1001234567890)" />
+            <input id="tgTopicId" type="text" placeholder="Topic ID (optional)" />
+          </div>
+          <button id="btnTestTelegram" class="btn primary" data-i18n="btn_test_tg">Save & Send Test Message</button>
+          <div id="tgStatus" class="status-msg"></div>
+        </div>
+
+        <!-- Step 4: Device-Aware Download Concurrency (Unlimited Cameras) -->
+        <div class="section-block">
+          <h3 data-i18n="step4_title">4. Download Threads & Device Profile (Unlimited Cameras)</h3>
+          <p id="deviceRecHint" class="muted"></p>
+          <div class="grid-3">
+            <select id="dlMode">
+              <option value="auto" data-i18n="dl_auto">Auto (Based on Device Hardware)</option>
+              <option value="custom" data-i18n="dl_custom">Custom</option>
+            </select>
+            <input id="dlPerCam" type="number" min="1" max="8" value="2" placeholder="Streams / Camera (1..8)" />
+            <input id="dlMaxTotal" type="number" min="1" max="64" value="8" placeholder="Max Total Streams (1..64)" />
+          </div>
+          <button id="btnSaveDlProfile" class="btn primary" data-i18n="btn_save_dl">Save Thread Profile</button>
+          <div id="dlStatus" class="status-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Cameras -->
+    <section id="tab-cameras" class="tab-panel">
+      <div class="card">
+        <div class="section-head">
+          <h2 data-i18n="cams_title">Connected Cameras</h2>
+          <button id="btnGoAddCam" class="btn" data-i18n="btn_add_more">+ Add Camera</button>
+        </div>
+        <div id="cameraGrid" class="cam-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Drive Vault -->
+    <section id="tab-vault" class="tab-panel">
+      <div class="card">
+        <div class="section-head">
+          <h2 data-i18n="vault_title">Google Drive Video Vault</h2>
+          <button id="btnRefreshVault" class="btn primary" data-i18n="btn_refresh">Refresh</button>
+        </div>
+        <div id="quotaBanner" class="pair-box hidden" style="margin-bottom:12px;">
+          <div id="quotaSummary"></div>
+          <div class="grid-3">
+            <input id="cleanDateYmd" type="date" />
+            <input id="cleanOlderDays" type="number" min="1" max="3650" placeholder="Or older than N days (e.g. 60)" />
+            <button id="btnCleanupDrive" class="btn primary" data-i18n="btn_cleanup">Clean Up Drive Now</button>
+          </div>
+          <div id="cleanupStatus" class="status-msg"></div>
+        </div>
+        <video id="vaultPlayer" class="video-player hidden" controls playsinline></video>
+        <div id="vaultList" class="vault-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Pair Mobile App -->
+    <section id="tab-pair" class="tab-panel">
+      <div class="card">
+        <h2 data-i18n="pair_title">Pair Android Mobile App</h2>
+        <p class="muted" data-i18n="pair_sub">Enter this LAN address and security token in the Imou Cloud Studio Android app (or use Android standalone with your own Imou & Google Drive login).</p>
+        <div class="pair-box">
+          <div><strong data-i18n="pair_port">Local Media & API Port:</strong> <code id="pairPort">—</code></div>
+          <div><strong data-i18n="pair_token">Auth Token (X-Imou-Token):</strong> <code id="pairToken">—</code></div>
+          <label class="checkbox-row">
+            <input id="chkLanBind" type="checkbox" />
+            <span data-i18n="pair_lan_toggle">Allow LAN connections from phones on same Wi-Fi (0.0.0.0)</span>
+          </label>
+          <button id="btnSaveLan" class="btn primary" data-i18n="btn_save_lan">Save Network Setting</button>
+        </div>
+        <footer class="footer-sign">
+          Imou Cloud Studio · MIT License · Signed by <strong>pachipdz</strong>
+        </footer>
+      </div>
+    </section>
+  </main>
+
+  <script src="./i18n.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

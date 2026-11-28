@@ -1,0 +1,30 @@
+# Rust / Tauri build artifacts
+desktop-rust/target/
+desktop-rust/gen/
+
+# Android build artifacts
+mobile-android/build/
+mobile-android/dist/
+*.apk
+*.idsig
+*.keystore
+*.jks
+
+# Local user secrets & runtime config (NEVER commit)
+.env
+.env.*
+!.env.example
+secrets/
+data/
+rclone.conf
+config.json
+
+# Graphify temp sidecars (keep GRAPH_REPORT.md & graph.html)
+graphify-out/.graphify_*
+graphify-out/cache/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

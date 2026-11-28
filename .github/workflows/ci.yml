@@ -1,0 +1,35 @@
+name: CI — Rust PC & Android Public Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-pc:
+    name: Rust + Tauri v2 (Tests & Check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Tauri Linux system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run Rust unit tests
+        working-directory: desktop-rust
+        run: cargo test --locked || cargo test
+
+  android-public:
+    name: Android Public APK Syntax Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Verify zero personal secrets in public repo
+        run: |
+          ! grep -rnE "B59QTTLM|7G02B0|7L0712|192\.168\.100\.159|14Mi8iyyvlzLX61hpCdJ0U" desktop-rust/ mobile-android/ docs/

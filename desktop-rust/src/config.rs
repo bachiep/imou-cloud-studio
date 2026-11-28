@@ -1,0 +1,249 @@
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CameraEntry {
+    pub id: String,
+    pub name: String,
+    pub serial: String,
+    pub channel: u32,
+    pub safety_code: String,
+    pub rtsp_url: String,
+    pub model: String,
+    pub source: String, // "account" | "openapi" | "rtsp"
+    pub online: bool,
+}
+
+impl Default for CameraEntry {
+    fn default() -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            name: String::new(),
+            serial: String::new(),
+            channel: 0,
+            safety_code: String::new(),
+            rtsp_url: String::new(),
+            model: String::new(),
+            source: "rtsp".to_string(),
+            online: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImouConfig {
+    pub mode: String, // "account" | "openapi" | "rtsp"
+    pub region: String, // "sg" | "or" | "fk"
+    pub account_identifier: String,
+    pub session_token: String,
+    pub app_id: String,
+    pub app_secret: String,
+    pub cameras: Vec<CameraEntry>,
+}
+
+impl Default for ImouConfig {
+    fn default() -> Self {
+        Self {
+            mode: "account".to_string(),
+            region: "sg".to_string(),
+            account_identifier: String::new(),
+            session_token: String::new(),
+            app_id: String::new(),
+            app_secret: String::new(),
+            cameras: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DriveConfig {
+    pub enabled: bool,
+    pub client_id: String,
+    pub client_secret: String,
+    pub refresh_token: String,
+    pub access_token: String,
+    pub token_expiry_ms: i64,
+    pub folder_name: String,
+    pub folder_id: String,
+    pub retention_days: u32,
+}
+
+impl Default for DriveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_id: String::new(),
+            client_secret: String::new(),
+            refresh_token: String::new(),
+            access_token: String::new(),
+            token_expiry_ms: 0,
+            folder_name: "ImouCloudStudio".to_string(),
+            folder_id: String::new(),
+            retention_days: 180,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelegramConfig {
+    pub enabled: bool,
+    pub bot_token: String,
+    pub chat_id: String,
+    pub topic_id: String,
+}
+
+impl Default for TelegramConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bot_token: String::new(),
+            chat_id: String::new(),
+            topic_id: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DownloadProfile {
+    pub mode: String, // "auto" | "custom"
+    pub streams_per_camera: u8, // 1..8
+    pub max_total_streams: u16, // 1..64
+}
+
+impl Default for DownloadProfile {
+    fn default() -> Self {
+        let rec = recommended_concurrency_for_device();
+        Self {
+            mode: "auto".to_string(),
+            streams_per_camera: rec.recommended_per_cam,
+            max_total_streams: rec.recommended_total,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceHardwareRecommendation {
+    pub cpu_cores: usize,
+    pub tier: String, // "light" | "balanced" | "high_performance"
+    pub recommended_per_cam: u8,
+    pub recommended_total: u16,
+}
+
+pub fn recommended_concurrency_for_device() -> DeviceHardwareRecommendation {
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    if cores <= 2 {
+        DeviceHardwareRecommendation {
+            cpu_cores: cores,
+            tier: "light".to_string(),
+            recommended_per_cam: 1,
+            recommended_total: 4,
+        }
+    } else if cores <= 6 {
+        DeviceHardwareRecommendation {
+            cpu_cores: cores,
+            tier: "balanced".to_string(),
+            recommended_per_cam: 2,
+            recommended_total: 8,
+        }
+    } else if cores <= 12 {
+        DeviceHardwareRecommendation {
+            cpu_cores: cores,
+            tier: "balanced".to_string(),
+            recommended_per_cam: 3,
+            recommended_total: 16,
+        }
+    } else {
+        DeviceHardwareRecommendation {
+            cpu_cores: cores,
+            tier: "high_performance".to_string(),
+            recommended_per_cam: 4,
+            recommended_total: 32,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub setup_completed: bool,
+    pub language: String, // "auto" | "en" | "vi"
+    pub timezone: String,
+    pub lan_port: u16,
+    pub lan_bind_all: bool,
+    pub lan_auth_token: String,
+    pub download_profile: DownloadProfile,
+    pub imou: ImouConfig,
+    pub drive: DriveConfig,
+    pub telegram: TelegramConfig,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            setup_completed: false,
+            language: "auto".to_string(),
+            timezone: "UTC".to_string(),
+            lan_port: 18088,
+            lan_bind_all: false,
+            lan_auth_token: Uuid::new_v4().simple().to_string(),
+            download_profile: DownloadProfile::default(),
+            imou: ImouConfig::default(),
+            drive: DriveConfig::default(),
+            telegram: TelegramConfig::default(),
+        }
+    }
+}
+
+pub fn config_file_path() -> PathBuf {
+    if let Some(proj) = ProjectDirs::from("com", "pachipdz", "imou-cloud-studio") {
+        let dir = proj.config_dir().to_path_buf();
+        let _ = std::fs::create_dir_all(&dir);
+        return dir.join("config.json");
+    }
+    PathBuf::from("imou-cloud-studio.config.json")
+}
+
+pub fn load_settings() -> AppSettings {
+    let path = config_file_path();
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => serde_json::from_str::<AppSettings>(&raw).unwrap_or_default(),
+        Err(_) => AppSettings::default(),
+    }
+}
+
+pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
+    let path = config_file_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Failed creating config dir: {e}"))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(settings).map_err(|e| format!("Serialize error: {e}"))?;
+    std::fs::write(&tmp, json).map_err(|e| format!("Write error: {e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("Atomic rename error: {e}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_settings_contain_zero_personal_credentials() {
+        let cfg = AppSettings::default();
+        assert!(!cfg.setup_completed);
+        assert!(cfg.imou.app_id.is_empty());
+        assert!(cfg.imou.app_secret.is_empty());
+        assert!(cfg.imou.cameras.is_empty());
+        assert!(cfg.drive.client_id.is_empty());
+        assert!(cfg.drive.refresh_token.is_empty());
+        assert!(cfg.telegram.bot_token.is_empty());
+        assert!(!cfg.lan_auth_token.is_empty());
+    }
+}
