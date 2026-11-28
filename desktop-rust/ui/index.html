@@ -11,7 +11,7 @@
     <div class="brand">
       <span class="dot"></span>
       <strong id="brandTitle">Imou Cloud Studio</strong>
-      <span class="badge">v1.3 · by pachipdz</span>
+      <span class="badge">v2.0 · by pachipdz</span>
     </div>
     <nav class="nav-tabs" id="mainNav">
       <button class="tab-btn active" data-tab="wizard" data-i18n="nav_setup">Setup</button>
@@ -175,7 +175,11 @@
             <button id="btnGoAddCam" class="btn" data-i18n="btn_add_more">+ Add Camera</button>
           </div>
         </div>
-        <div id="archiverStatus" class="status-msg muted" style="margin-bottom:10px"></div>
+        <div id="archiverStatus" class="status-msg muted" style="margin-bottom:6px"></div>
+        <div id="queueEventStrip" class="pair-box" style="margin-bottom:10px;padding:8px 12px;font-size:12.5px">
+          <strong>Queue &amp; Watchdog:</strong> <span id="queueStatsText" class="muted">Idle</span>
+          <div id="liveEventLine" class="muted" style="margin-top:2px">SSE: connecting...</div>
+        </div>
         <div id="cameraGrid" class="cam-grid"></div>
       </div>
     </section>
@@ -195,6 +199,15 @@
             <button id="btnCleanupDrive" class="btn primary" data-i18n="btn_cleanup">Clean Up Drive Now</button>
           </div>
           <div id="cleanupStatus" class="status-msg"></div>
+        </div>
+        <div class="pair-box" style="margin-bottom:12px;">
+          <div class="grid-3">
+            <select id="tlCamSelect"><option value="all">All Cameras</option></select>
+            <input id="tlDateInput" type="date" />
+            <button id="btnLoadTimeline" class="btn primary">Load 24h Timeline</button>
+          </div>
+          <div id="tlSlotsBar" style="display:grid;grid-template-columns:repeat(48,1fr);gap:2px;height:14px;margin-top:8px"></div>
+          <div id="tlSummary" class="muted" style="font-size:12px;margin-top:4px"></div>
         </div>
         <video id="vaultPlayer" class="video-player hidden" controls playsinline></video>
         <div id="vaultTransport" class="seg-track hidden" style="margin-bottom:10px;width:100%;justify-content:space-between;">
@@ -216,6 +229,13 @@
         <div class="pair-box">
           <div><strong data-i18n="pair_port">PC LAN Address:</strong> <code id="pairLanUrl">—</code></div>
           <div><strong data-i18n="pair_token">Auth Token (X-Imou-Token):</strong> <code id="pairToken">—</code></div>
+          <div style="margin-top:8px">
+            <strong>1-Tap Android Pair Payload (JSON):</strong>
+            <div style="display:flex;gap:8px;margin-top:4px">
+              <input id="pairPayloadBox" type="text" readonly style="flex:1;font-family:monospace;font-size:12px" />
+              <button id="btnCopyPairPayload" class="btn">Copy</button>
+            </div>
+          </div>
           <label class="checkbox-row">
             <input id="chkLanBind" type="checkbox" />
             <span data-i18n="pair_lan_toggle">Allow LAN connections from phones on same Wi-Fi (0.0.0.0 — restart app to apply)</span>

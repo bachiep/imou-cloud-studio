@@ -2,6 +2,15 @@
 
 All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**, MIT License) are documented in this file.
 
+## [2.0.0] - 2026-11-28
+### Modular System Architecture Upgrade (PC Rust + Android)
+- **EventBus & Real-Time SSE (`events.rs`, `GET /api/v1/events`)**: Added typed `SystemEvent` broadcast bus with recent history ring and Server-Sent Events streaming to PC UI & Android clients.
+- **Unified Media Catalog (`catalog.rs`, `GET /api/v1/timeline`)**: Per-camera, per-date 24h segment index (`catalog.json`) with exact 48-slot (30-min) coverage and automatic Drive filename/timestamp sync.
+- **Zero-Gap Continuous Segmenter & Disk-Backed Upload Queue (`archiver.rs`, `upload_queue.rs`)**: Replaced `-t 300` restarts with persistent FFmpeg `-f segment` (0-second recording gap), zero-RAM streaming Google Drive v3 resumable uploads (`64 KiB` disk chunks), exponential backoff retry (`15s..10m`), optional Local Disk / NAS copy (`local_archive_dir`), and FIFO staging cap (`max_staging_gb`) so recordings are never lost on network blips.
+- **Camera Health Watchdog & Cooldown Notification Router (`watchdog.rs`, `notify_router.rs`)**: Per-camera `Online / Degraded / Offline` state machine with 45s lightweight TCP probes and deduplicated, cooldown-protected Telegram alerts (camera offline/online, Drive `>= 80%`, Drive auth errors).
+- **Unified API v1 & Snapshot Endpoint (`media_proxy.rs`)**: Added `/api/v1/system/status`, `/api/v1/cameras/:id/snapshot.jpg` (5s RAM-cached JPEG), `/api/v1/timeline`, `/api/v1/timeline/dates`, `/api/v1/stream/vod/:segment_id` (zero-bandwidth local staging Range playback with Drive v3 CDN fallback), and `/api/v1/events` (SSE), preserving 100% backward compatibility with `/api/*`.
+- **PC & Android v2.0 Client Integration (`HostV1Client.java`, `app.js`)**: Added 1-tap JSON pairing payload (Copy on PC → Auto-fill on Android), per-camera 24h timeline bar, live Queue & Watchdog status strip, and SSE activity feed.
+
 ## [1.3.0] - 2026-11-28
 ### Security & Reliability Hardening (Red-Team Audit Fixes)
 - **Long-Session Drive Streaming Fix (PC & Android)**: Removed the 120s total HTTP timeout on Rust `media_proxy.rs` streaming client (kept 8s connect timeout) and switched both Rust & Android `DriveStreamProxy` to prioritize official Google Drive v3 `files/{id}?alt=media&supportsAllDrives=true` with `Authorization: Bearer` (fixing private Drive MP4 playback and rejecting `text/html` virus-scan pages).

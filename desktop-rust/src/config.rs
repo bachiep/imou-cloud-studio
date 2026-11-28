@@ -13,6 +13,7 @@ pub struct CameraEntry {
     pub channel: u32,
     pub safety_code: String,
     pub rtsp_url: String,
+    pub sub_rtsp_url: String,
     pub hls_url: String,
     pub model: String,
     pub source: String, // "account" | "openapi" | "rtsp" | "onvif"
@@ -29,6 +30,7 @@ impl Default for CameraEntry {
             channel: 0,
             safety_code: String::new(),
             rtsp_url: String::new(),
+            sub_rtsp_url: String::new(),
             hls_url: String::new(),
             model: String::new(),
             source: "rtsp".to_string(),
@@ -75,6 +77,9 @@ pub struct DriveConfig {
     pub folder_name: String,
     pub folder_id: String,
     pub retention_days: u32,
+    pub local_archive_dir: String,
+    pub max_staging_gb: f64,
+    pub segment_seconds: u32,
 }
 
 impl Default for DriveConfig {
@@ -89,6 +94,9 @@ impl Default for DriveConfig {
             folder_name: "ImouCloudStudio".to_string(),
             folder_id: String::new(),
             retention_days: 180,
+            local_archive_dir: String::new(),
+            max_staging_gb: 2.0,
+            segment_seconds: 300,
         }
     }
 }
@@ -100,6 +108,9 @@ pub struct TelegramConfig {
     pub bot_token: String,
     pub chat_id: String,
     pub topic_id: String,
+    pub notify_camera_offline: bool,
+    pub notify_quota_warning: bool,
+    pub offline_threshold_secs: u64,
 }
 
 impl Default for TelegramConfig {
@@ -109,6 +120,9 @@ impl Default for TelegramConfig {
             bot_token: String::new(),
             chat_id: String::new(),
             topic_id: String::new(),
+            notify_camera_offline: true,
+            notify_quota_warning: true,
+            offline_threshold_secs: 120,
         }
     }
 }
@@ -207,6 +221,17 @@ impl Default for AppSettings {
             telegram: TelegramConfig::default(),
         }
     }
+}
+
+pub fn app_data_dir() -> PathBuf {
+    if let Some(proj) = ProjectDirs::from("com", "pachipdz", "imou-cloud-studio") {
+        let dir = proj.data_local_dir().to_path_buf();
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    let dir = std::env::temp_dir().join("imou_cloud_studio_data");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
 }
 
 pub fn config_file_path() -> PathBuf {

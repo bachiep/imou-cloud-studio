@@ -187,6 +187,7 @@ pub async fn connect_openapi(region: &str, app_id: &str, app_secret: &str) -> Im
                 channel: 0,
                 safety_code: String::new(),
                 rtsp_url: String::new(),
+                sub_rtsp_url: String::new(),
                 hls_url: String::new(),
                 model: model.to_string(),
                 source: "openapi".to_string(),

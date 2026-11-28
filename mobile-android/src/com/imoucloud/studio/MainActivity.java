@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     private int activeTab = 0; // 0=Live, 1=Playback, 2=Drive Vault, 3=Setup
     private List<CloudApiClient.DriveFileRow> cachedDriveFiles = new ArrayList<>();
     private CloudApiClient.DriveQuotaState cachedQuota = null;
+    private HostV1Client.TimelineDay cachedHostTimeline = null;
     private int vaultPageLimit = 8;
 
     @Override
@@ -108,8 +109,8 @@ public final class MainActivity extends Activity {
         int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
         TextView sub = new TextView(this);
         sub.setText(tr(
-            "v1.3.0 · " + cores + " CPU threads · Multi-Brand · Signed by pachipdz (MIT)",
-            "v1.3.0 · " + cores + " luồng CPU · Đa hãng · Signed by pachipdz (MIT)"
+            "v2.0.0 · " + cores + " CPU threads · Multi-Brand · Signed by pachipdz (MIT)",
+            "v2.0.0 · " + cores + " luồng CPU · Đa hãng · Signed by pachipdz (MIT)"
         ));
         sub.setTextColor(Color.parseColor("#64748B"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
@@ -171,6 +172,17 @@ public final class MainActivity extends Activity {
 
         TextView tvLiveInfo = makeStatus();
         card.addView(tvLiveInfo);
+
+        if (!store.getPcHostUrl().isEmpty()) {
+            TextView tvHost = makeStatus();
+            tvHost.setTextColor(Color.parseColor("#475569"));
+            tvHost.setText(tr("Checking PC Host Queue & Watchdog...", "Đang kiểm tra trạng thái PC Host..."));
+            card.addView(tvHost);
+            new Thread(() -> {
+                String stLine = HostV1Client.fetchSystemStatusLine(store.getPcHostUrl(), store.getPcHostToken());
+                if (!stLine.isEmpty()) handler.post(() -> tvHost.setText(stLine));
+            }).start();
+        }
 
         livePlayer.setOnPreparedListener(mp -> {
             tvLiveInfo.setTextColor(Color.parseColor("#16A34A"));
@@ -335,8 +347,36 @@ public final class MainActivity extends Activity {
         }
         card.addView(tRow);
 
+        // Optional PC Host Unified v2.0 Per-Camera 24h Catalog Sync
+        if (!store.getPcHostUrl().isEmpty()) {
+            EditText etTlDate = makeInput("YYYY-MM-DD (blank = today)", "", false);
+            card.addView(etTlDate);
+            Button btnPcTl = makeBtn(tr("Sync 24h Catalog from PC Host", "Đồng bộ Timeline 24h từ PC Host"), true);
+            btnPcTl.setOnClickListener(v -> {
+                String d = etTlDate.getText().toString().trim();
+                tvClock.setText(tr("Syncing PC Catalog...", "Đang tải Catalog từ PC Host..."));
+                new Thread(() -> {
+                    HostV1Client.TimelineDay day = HostV1Client.fetchTimeline(
+                        store.getPcHostUrl(), store.getPcHostToken(), "all", d);
+                    cachedHostTimeline = day;
+                    handler.post(() -> {
+                        tvClock.setText(day.message);
+                        if (day.ok) {
+                            tlBar.setCoveredSlots(day.slots30m);
+                            if (!day.segments.isEmpty()) {
+                                player.setVisibility(View.VISIBLE);
+                                player.setVideoURI(Uri.parse(day.segments.get(0).streamUrl));
+                                player.start();
+                            }
+                        }
+                    });
+                }).start();
+            });
+            card.addView(btnPcTl);
+        }
+
         if (cachedDriveFiles.isEmpty()) {
-            Button btnSync = makeBtn(tr("Load Drive Timeline", "Tải danh sách Kho Drive"), true);
+            Button btnSync = makeBtn(tr("Load Drive Timeline", "Tải danh sách Kho Drive"), cachedHostTimeline == null);
             btnSync.setOnClickListener(v -> {
                 activeTab = 2;
                 renderUi();
@@ -582,8 +622,23 @@ public final class MainActivity extends Activity {
         EditText etAppSec = makeInput("Imou OpenAPI AppSecret", store.getImouAppSecret(), true);
         EditText etPcUrl = makeInput("PC Host URL (http://192.168.1.100:18088)", store.getPcHostUrl(), false);
         EditText etPcTok = makeInput("PC Host Token (X-Imou-Token)", store.getPcHostToken(), true);
+        EditText etPairJson = makeInput(tr("1-Tap Pair: Paste JSON payload from PC Mobile Pair tab", "Ghép nhanh 1 chạm: Dán mã JSON từ tab Mobile Pair trên PC"), "", false);
+        Button btnFillPair = makeSmallBtn(tr("Auto-fill Pair Payload", "Tự điền từ mã ghép đôi"), false);
+        btnFillPair.setOnClickListener(v -> {
+            HostV1Client.PairPayload p = HostV1Client.parsePairPayload(etPairJson.getText().toString());
+            if (p != null) {
+                etPcUrl.setText(p.url);
+                etPcTok.setText(p.token);
+                if (!p.workspace.isEmpty()) store.setWorkspaceName(p.workspace);
+                Toast.makeText(this, tr("Filled PC Host URL & Token!", "Đã tự điền PC Host & Token!"), Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, tr("Invalid Pair JSON payload.", "Mã JSON ghép đôi không hợp lệ."), Toast.LENGTH_SHORT).show();
+            }
+        });
         imouCard.addView(etAppId);
         imouCard.addView(etAppSec);
+        imouCard.addView(etPairJson);
+        imouCard.addView(btnFillPair);
         imouCard.addView(etPcUrl);
         imouCard.addView(etPcTok);
         TextView tvImou = makeStatus();

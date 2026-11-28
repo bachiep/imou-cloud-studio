@@ -1,10 +1,18 @@
+use crate::archiver::ArchiverEngine;
+use crate::catalog::MediaCatalog;
 use crate::config::AppSettings;
 use crate::drive::{list_archived_mp4s, refresh_access_token};
+use crate::events::EventBus;
+use crate::upload_queue::UploadQueue;
+use crate::watchdog::CameraWatchdog;
 use axum::{
     body::Body,
     extract::{Path as AxumPath, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode},
-    response::{IntoResponse, Response},
+    response::{
+        sse::{Event as SseEvent, KeepAlive, Sse},
+        IntoResponse, Response,
+    },
     routing::get,
     Json, Router,
 };
@@ -15,9 +23,11 @@ use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 use tokio::sync::{mpsc, RwLock};
 
@@ -28,15 +38,34 @@ struct CachedCdnUrl {
 }
 
 #[derive(Clone)]
+struct CachedSnapshot {
+    jpeg: Bytes,
+    expires_at_ms: i64,
+}
+
+#[derive(Clone)]
 pub struct ProxyState {
     pub settings: Arc<RwLock<AppSettings>>,
+    pub catalog: MediaCatalog,
+    pub queue: UploadQueue,
+    pub watchdog: CameraWatchdog,
+    pub events: EventBus,
+    pub archiver: ArchiverEngine,
     cdn_cache: Arc<RwLock<HashMap<String, CachedCdnUrl>>>,
     hls_active: Arc<RwLock<HashMap<String, i64>>>,
+    snap_cache: Arc<RwLock<HashMap<String, CachedSnapshot>>>,
     http: Client,
 }
 
 impl ProxyState {
-    pub fn new(settings: Arc<RwLock<AppSettings>>) -> Self {
+    pub fn new(
+        settings: Arc<RwLock<AppSettings>>,
+        catalog: MediaCatalog,
+        queue: UploadQueue,
+        watchdog: CameraWatchdog,
+        events: EventBus,
+        archiver: ArchiverEngine,
+    ) -> Self {
         // Connect timeout only — NO total response timeout so long 30-min MP4 streams never abort at 120s
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(8))
@@ -44,8 +73,14 @@ impl ProxyState {
             .unwrap_or_else(|_| Client::new());
         Self {
             settings,
+            catalog,
+            queue,
+            watchdog,
+            events,
+            archiver,
             cdn_cache: Arc::new(RwLock::new(HashMap::new())),
             hls_active: Arc::new(RwLock::new(HashMap::new())),
+            snap_cache: Arc::new(RwLock::new(HashMap::new())),
             http,
         }
     }
@@ -110,12 +145,14 @@ async fn api_cameras(State(st): State<ProxyState>, headers: HeaderMap) -> Respon
             (StatusCode::UNAUTHORIZED, Json(json!({ "ok": false, "error": "Unauthorized" }))).into_response(),
         );
     }
+    let health_list = st.watchdog.snapshot().await;
     // Never expose raw RTSP passwords or safety_code over HTTP
     let safe_cams: Vec<serde_json::Value> = cfg
         .imou
         .cameras
         .iter()
         .map(|c| {
+            let h = health_list.iter().find(|x| x.cam_id == c.id);
             json!({
                 "id": c.id,
                 "name": c.name,
@@ -123,11 +160,15 @@ async fn api_cameras(State(st): State<ProxyState>, headers: HeaderMap) -> Respon
                 "serial": c.serial,
                 "model": c.model,
                 "source": c.source,
-                "online": c.online,
+                "online": h.map(|x| x.state == "online").unwrap_or(c.online),
+                "healthState": h.map(|x| x.state.as_str()).unwrap_or("unknown"),
+                "latencyMs": h.map(|x| x.latency_ms).unwrap_or(0),
                 "hasRtsp": !c.rtsp_url.trim().is_empty(),
+                "hasSubRtsp": !c.sub_rtsp_url.trim().is_empty(),
                 "rtspRedacted": redact_rtsp_url(&c.rtsp_url),
                 "liveMp4Path": format!("/api/live/mp4/{}", c.id),
-                "liveHlsPath": format!("/api/live/hls/{}/index.m3u8", c.id)
+                "liveHlsPath": format!("/api/live/hls/{}/index.m3u8", c.id),
+                "snapshotPath": format!("/api/v1/cameras/{}/snapshot.jpg", c.id)
             })
         })
         .collect();
@@ -520,7 +561,295 @@ async fn api_live_fmp4(
     )
 }
 
-pub async fn spawn_local_media_server(settings: Arc<RwLock<AppSettings>>) -> u16 {
+#[derive(Deserialize)]
+struct TimelineQuery {
+    cam_id: Option<String>,
+    date: Option<String>,
+    sync: Option<bool>,
+    token: Option<String>,
+}
+
+async fn api_v1_system_status(
+    State(st): State<ProxyState>,
+    headers: HeaderMap,
+    Query(q): Query<TokenOnlyQuery>,
+) -> Response {
+    let cfg = st.settings.read().await.clone();
+    if !is_authorized(&headers, q.token.as_deref(), &cfg.lan_auth_token) {
+        return with_cors((StatusCode::UNAUTHORIZED, "Unauthorized").into_response());
+    }
+    let arch = st.archiver.get_status().await;
+    let queue = st.queue.get_stats().await;
+    let health = st.watchdog.snapshot().await;
+    let recent = st.events.recent_events(25).await;
+    let total_segments = st.catalog.total_segments().await;
+    with_cors(
+        Json(json!({
+            "ok": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "workspace": cfg.workspace_name,
+            "archiver": arch,
+            "uploadQueue": queue,
+            "cameraHealth": health,
+            "catalogSegments": total_segments,
+            "recentEvents": recent
+        }))
+        .into_response(),
+    )
+}
+
+async fn api_v1_timeline(
+    State(st): State<ProxyState>,
+    headers: HeaderMap,
+    Query(q): Query<TimelineQuery>,
+) -> Response {
+    let cfg = st.settings.read().await.clone();
+    if !is_authorized(&headers, q.token.as_deref(), &cfg.lan_auth_token) {
+        return with_cors((StatusCode::UNAUTHORIZED, "Unauthorized").into_response());
+    }
+    if q.sync.unwrap_or(false) && cfg.drive.enabled {
+        if let Ok(files) = list_archived_mp4s(&cfg.drive).await {
+            let _ = st.catalog.sync_from_drive_files(&files, &cfg.imou.cameras).await;
+        }
+    }
+    let date_ymd = q
+        .date
+        .unwrap_or_else(|| Utc::now().format("%Y-%m-%d").to_string());
+    let day = st.catalog.query_timeline(q.cam_id.as_deref(), &date_ymd).await;
+    with_cors(Json(json!({ "ok": true, "timeline": day })).into_response())
+}
+
+async fn api_v1_timeline_dates(
+    State(st): State<ProxyState>,
+    headers: HeaderMap,
+    Query(q): Query<TimelineQuery>,
+) -> Response {
+    let cfg = st.settings.read().await.clone();
+    if !is_authorized(&headers, q.token.as_deref(), &cfg.lan_auth_token) {
+        return with_cors((StatusCode::UNAUTHORIZED, "Unauthorized").into_response());
+    }
+    let dates = st.catalog.list_dates(q.cam_id.as_deref()).await;
+    with_cors(Json(json!({ "ok": true, "dates": dates })).into_response())
+}
+
+/// Seamless VOD Range endpoint: serves from local staging disk if still present (0 bandwidth),
+/// otherwise proxies from Google Drive v3 with 10-min CDN cache + 4 MiB async read-ahead.
+async fn api_v1_vod_stream(
+    State(st): State<ProxyState>,
+    headers: HeaderMap,
+    AxumPath(segment_id): AxumPath<String>,
+    Query(q): Query<TokenOnlyQuery>,
+) -> Response {
+    let cfg = st.settings.read().await.clone();
+    if !is_authorized(&headers, q.token.as_deref(), &cfg.lan_auth_token) {
+        return with_cors((StatusCode::UNAUTHORIZED, "Unauthorized").into_response());
+    }
+    let Some(seg) = st.catalog.get_segment(&segment_id).await else {
+        return with_cors((StatusCode::NOT_FOUND, "Segment not found in catalog").into_response());
+    };
+
+    if !seg.local_path.is_empty() && std::path::Path::new(&seg.local_path).exists() {
+        return serve_local_mp4_range(&seg.local_path, &headers).await;
+    }
+    if !seg.drive_file_id.is_empty() {
+        return api_drive_stream(
+            State(st),
+            headers,
+            Query(StreamQuery {
+                file_id: seg.drive_file_id,
+                token: q.token,
+            }),
+        )
+        .await;
+    }
+    with_cors((StatusCode::NOT_FOUND, "Segment media unavailable").into_response())
+}
+
+async fn serve_local_mp4_range(path: &str, headers: &HeaderMap) -> Response {
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return with_cors((StatusCode::NOT_FOUND, "Local file missing").into_response());
+    };
+    let Ok(meta) = file.metadata().await else {
+        return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "Metadata error").into_response());
+    };
+    let total = meta.len();
+    let (start, end, is_partial) = parse_byte_range(
+        headers.get("range").and_then(|v| v.to_str().ok()),
+        total,
+    );
+    let len = end.saturating_sub(start) + 1;
+    if file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return with_cors((StatusCode::RANGE_NOT_SATISFIABLE, "Invalid range").into_response());
+    }
+    let mut buf = vec![0u8; len.min(4 * 1024 * 1024) as usize];
+    let n = match file.read(&mut buf).await {
+        Ok(n) => n,
+        Err(_) => return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "Read error").into_response()),
+    };
+    buf.truncate(n);
+    let actual_end = start + (n as u64).saturating_sub(1);
+    let mut b = Response::builder()
+        .status(if is_partial { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
+        .header("content-type", "video/mp4")
+        .header("accept-ranges", "bytes")
+        .header("content-length", n.to_string());
+    if is_partial {
+        b = b.header("content-range", format!("bytes {start}-{actual_end}/{total}"));
+    }
+    with_cors(
+        b.body(Body::from(buf))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+    )
+}
+
+fn parse_byte_range(hdr: Option<&str>, total: u64) -> (u64, u64, bool) {
+    if total == 0 {
+        return (0, 0, false);
+    }
+    if let Some(h) = hdr.and_then(|s| s.strip_prefix("bytes=")) {
+        if let Some((s_str, e_str)) = h.split_once('-') {
+            if let Ok(s) = s_str.trim().parse::<u64>() {
+                let e = e_str
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+                    .unwrap_or(total - 1)
+                    .min(total - 1);
+                if s <= e {
+                    return (s, e, true);
+                }
+            }
+        }
+    }
+    (0, total - 1, false)
+}
+
+/// 1-frame JPEG snapshot cached 5s in RAM for fast multi-camera thumbnails.
+async fn api_v1_snapshot(
+    State(st): State<ProxyState>,
+    headers: HeaderMap,
+    AxumPath(cam_id): AxumPath<String>,
+    Query(q): Query<TokenOnlyQuery>,
+) -> Response {
+    let cfg = st.settings.read().await.clone();
+    if !is_authorized(&headers, q.token.as_deref(), &cfg.lan_auth_token) {
+        return with_cors((StatusCode::UNAUTHORIZED, "Unauthorized").into_response());
+    }
+    let now_ms = Utc::now().timestamp_millis();
+    if let Some(hit) = st.snap_cache.read().await.get(&cam_id).filter(|c| c.expires_at_ms > now_ms) {
+        return with_cors(
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("content-type", "image/jpeg")
+                .header("cache-control", "no-cache")
+                .body(Body::from(hit.jpeg.clone()))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        );
+    }
+    let cam = match cfg.imou.cameras.iter().find(|c| c.id == cam_id) {
+        Some(c) if !c.rtsp_url.trim().is_empty() => c.clone(),
+        _ => return with_cors((StatusCode::NOT_FOUND, "Camera not configured").into_response()),
+    };
+    let src = if !cam.sub_rtsp_url.trim().is_empty() {
+        cam.sub_rtsp_url.trim()
+    } else {
+        cam.rtsp_url.trim()
+    };
+    let mut cmd = Command::new("ffmpeg");
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    cmd.kill_on_drop(true);
+    let out = tokio::time::timeout(
+        Duration::from_secs(6),
+        cmd.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-rtsp_transport",
+            "tcp",
+            "-i",
+            src,
+            "-frames:v",
+            "1",
+            "-q:v",
+            "5",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "pipe:1",
+        ])
+        .output(),
+    )
+    .await;
+
+    match out {
+        Ok(Ok(o)) if o.status.success() && !o.stdout.is_empty() => {
+            let bytes = Bytes::from(o.stdout);
+            st.snap_cache.write().await.insert(
+                cam_id,
+                CachedSnapshot {
+                    jpeg: bytes.clone(),
+                    expires_at_ms: now_ms + 5_000,
+                },
+            );
+            with_cors(
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "image/jpeg")
+                    .header("cache-control", "no-cache")
+                    .body(Body::from(bytes))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+            )
+        }
+        _ => with_cors((StatusCode::SERVICE_UNAVAILABLE, "Snapshot unavailable").into_response()),
+    }
+}
+
+/// Real-time Server-Sent Events (SSE) stream for PC WebView2 UI & paired Android clients.
+async fn api_v1_events_sse(
+    State(st): State<ProxyState>,
+    headers: HeaderMap,
+    Query(q): Query<TokenOnlyQuery>,
+) -> Response {
+    let cfg = st.settings.read().await.clone();
+    if !is_authorized(&headers, q.token.as_deref(), &cfg.lan_auth_token) {
+        return with_cors((StatusCode::UNAUTHORIZED, "Unauthorized").into_response());
+    }
+    let rx = st.events.subscribe();
+    let stream = async_stream_from_broadcast(rx);
+    with_cors(
+        Sse::new(stream)
+            .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("ping"))
+            .into_response(),
+    )
+}
+
+fn async_stream_from_broadcast(
+    rx: tokio::sync::broadcast::Receiver<crate::events::SystemEvent>,
+) -> impl futures_util::Stream<Item = Result<SseEvent, Infallible>> {
+    futures_util::stream::unfold(rx, |mut r| async move {
+        loop {
+            match r.recv().await {
+                Ok(ev) => {
+                    let payload = serde_json::to_string(&ev).unwrap_or_else(|_| "{}".to_string());
+                    return Some((Ok(SseEvent::default().data(payload)), r));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    })
+}
+
+pub async fn spawn_local_media_server(
+    settings: Arc<RwLock<AppSettings>>,
+    catalog: MediaCatalog,
+    queue: UploadQueue,
+    watchdog: CameraWatchdog,
+    events: EventBus,
+    archiver: ArchiverEngine,
+) -> u16 {
     let cfg = settings.read().await.clone();
     let host = if cfg.lan_bind_all { "0.0.0.0" } else { "127.0.0.1" };
     let bind_addr = format!("{host}:{}", cfg.lan_port);
@@ -529,14 +858,24 @@ pub async fn spawn_local_media_server(settings: Arc<RwLock<AppSettings>>) -> u16
         Err(_) => tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind loopback"),
     };
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(cfg.lan_port);
-    let state = ProxyState::new(settings);
+    let state = ProxyState::new(settings, catalog, queue, watchdog, events, archiver);
     let app = Router::new()
+        // Legacy v1.x endpoints (100% backward compatible)
         .route("/api/health", get(api_health))
         .route("/api/cameras", get(api_cameras))
         .route("/api/drive/files", get(api_drive_files))
         .route("/api/drive/stream", get(api_drive_stream))
         .route("/api/live/mp4/:cam_id", get(api_live_fmp4))
         .route("/api/live/hls/:cam_id/:file_name", get(api_live_hls))
+        // Unified v2.0 API v1 endpoints
+        .route("/api/v1/system/status", get(api_v1_system_status))
+        .route("/api/v1/cameras", get(api_cameras))
+        .route("/api/v1/cameras/:cam_id/snapshot.jpg", get(api_v1_snapshot))
+        .route("/api/v1/timeline", get(api_v1_timeline))
+        .route("/api/v1/timeline/dates", get(api_v1_timeline_dates))
+        .route("/api/v1/stream/live/:cam_id", get(api_live_fmp4))
+        .route("/api/v1/stream/vod/:segment_id", get(api_v1_vod_stream))
+        .route("/api/v1/events", get(api_v1_events_sse))
         .with_state(state);
 
     tokio::spawn(async move {

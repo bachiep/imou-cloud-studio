@@ -1,12 +1,17 @@
 pub mod archiver;
+pub mod catalog;
 pub mod config;
 pub mod drive;
+pub mod events;
 pub mod imou;
 pub mod media_proxy;
+pub mod notify_router;
 pub mod telegram;
+pub mod upload_queue;
+pub mod watchdog;
 
 use archiver::{ArchiverEngine, ArchiverStatus};
-
+use catalog::{CatalogDateSummary, MediaCatalog, TimelineDayResponse};
 use config::{
     load_settings, recommended_concurrency_for_device, save_settings, AppSettings, CameraEntry,
     DeviceHardwareRecommendation,
@@ -15,6 +20,7 @@ use drive::{
     cleanup_drive_files, get_drive_quota, list_archived_mp4s, parse_rclone_conf_snippet,
     start_drive_oauth_loopback, DriveCleanupResult, DriveFileItem, DriveOAuthOutcome, DriveQuotaInfo,
 };
+use events::EventBus;
 use imou::{
     connect_openapi, discover_lan_cameras, login_imou_account, probe_rtsp_camera,
     DiscoveredLanCamera, ImouAuthResult,
@@ -23,11 +29,17 @@ use std::sync::Arc;
 use tauri::State;
 use telegram::{send_test_message, TelegramTestResult};
 use tokio::sync::RwLock;
+use upload_queue::UploadQueue;
+use watchdog::CameraWatchdog;
 
 pub struct AppState {
     pub settings: Arc<RwLock<AppSettings>>,
     pub media_port: Arc<RwLock<u16>>,
     pub archiver: ArchiverEngine,
+    pub catalog: MediaCatalog,
+    pub queue: UploadQueue,
+    pub watchdog: CameraWatchdog,
+    pub events: EventBus,
 }
 
 #[tauri::command]
@@ -35,7 +47,7 @@ async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String>
     Ok(state.settings.read().await.clone())
 }
 
-fn detect_local_lan_ip() -> String {
+pub fn detect_local_lan_ip() -> String {
     std::net::UdpSocket::bind("0.0.0.0:0")
         .and_then(|s| {
             s.connect("8.8.8.8:80")?;
@@ -50,15 +62,67 @@ async fn get_runtime_info(state: State<'_, AppState>) -> Result<serde_json::Valu
     let port = *state.media_port.read().await;
     let cfg = state.settings.read().await.clone();
     let lan_ip = detect_local_lan_ip();
+    let lan_url = format!("http://{lan_ip}:{port}");
+    let pair_payload = serde_json::json!({
+        "url": lan_url,
+        "token": cfg.lan_auth_token,
+        "workspace": cfg.workspace_name,
+        "version": env!("CARGO_PKG_VERSION")
+    })
+    .to_string();
     Ok(serde_json::json!({
         "mediaPort": port,
         "lanIp": lan_ip,
-        "lanUrl": format!("http://{lan_ip}:{port}"),
+        "lanUrl": lan_url,
         "lanAuthToken": cfg.lan_auth_token,
+        "pairPayload": pair_payload,
         "version": env!("CARGO_PKG_VERSION"),
         "author": "pachipdz",
         "license": "MIT"
     }))
+}
+
+#[tauri::command]
+async fn cmd_system_overview(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let arch = state.archiver.get_status().await;
+    let queue = state.queue.get_stats().await;
+    let health = state.watchdog.snapshot().await;
+    let recent = state.events.recent_events(25).await;
+    let total_segments = state.catalog.total_segments().await;
+    Ok(serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "archiver": arch,
+        "uploadQueue": queue,
+        "cameraHealth": health,
+        "catalogSegments": total_segments,
+        "recentEvents": recent
+    }))
+}
+
+#[tauri::command]
+async fn cmd_query_timeline(
+    state: State<'_, AppState>,
+    cam_id: Option<String>,
+    date_ymd: String,
+    sync_drive: Option<bool>,
+) -> Result<TimelineDayResponse, String> {
+    if sync_drive.unwrap_or(false) {
+        let cfg = state.settings.read().await.clone();
+        if cfg.drive.enabled {
+            if let Ok(files) = list_archived_mp4s(&cfg.drive).await {
+                let _ = state.catalog.sync_from_drive_files(&files, &cfg.imou.cameras).await;
+            }
+        }
+    }
+    Ok(state.catalog.query_timeline(cam_id.as_deref(), &date_ymd).await)
+}
+
+#[tauri::command]
+async fn cmd_list_catalog_dates(
+    state: State<'_, AppState>,
+    cam_id: Option<String>,
+) -> Result<Vec<CatalogDateSummary>, String> {
+    Ok(state.catalog.list_dates(cam_id.as_deref()).await)
 }
 
 #[tauri::command]
@@ -105,7 +169,6 @@ async fn cmd_imou_openapi_connect(
         cfg.imou.app_id = app_id;
         cfg.imou.app_secret = app_secret;
         cfg.imou.session_token = res.token.clone();
-        // Merge discovered OpenAPI cameras without wiping existing manual RTSP/ONVIF cameras
         for discovered in &res.cameras {
             if !cfg.imou.cameras.iter().any(|c| !c.serial.is_empty() && c.serial == discovered.serial) {
                 cfg.imou.cameras.push(discovered.clone());
@@ -124,6 +187,7 @@ async fn cmd_add_rtsp_camera(
     serial: String,
     safety_code: String,
     rtsp_url: String,
+    sub_rtsp_url: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let probe = probe_rtsp_camera(&rtsp_url).await;
     let online = probe.is_ok();
@@ -137,6 +201,7 @@ async fn cmd_add_rtsp_camera(
         channel: 0,
         safety_code: safety_code.trim().to_string(),
         rtsp_url: rtsp_url.trim().to_string(),
+        sub_rtsp_url: sub_rtsp_url.unwrap_or_default().trim().to_string(),
         hls_url: String::new(),
         model: "RTSP/ONVIF".to_string(),
         source: "rtsp".to_string(),
@@ -205,7 +270,9 @@ async fn cmd_drive_import_rclone(
 #[tauri::command]
 async fn cmd_list_drive_files(state: State<'_, AppState>) -> Result<Vec<DriveFileItem>, String> {
     let cfg = state.settings.read().await.clone();
-    list_archived_mp4s(&cfg.drive).await
+    let files = list_archived_mp4s(&cfg.drive).await?;
+    let _ = state.catalog.sync_from_drive_files(&files, &cfg.imou.cameras).await;
+    Ok(files)
 }
 
 #[tauri::command]
@@ -273,19 +340,44 @@ async fn cmd_test_telegram(
 pub fn run() {
     let settings = Arc::new(RwLock::new(load_settings()));
     let media_port = Arc::new(RwLock::new(18088u16));
+    let events = EventBus::new();
+    let catalog = MediaCatalog::open_default();
+    let queue = UploadQueue::open_default(catalog.clone(), events.clone());
+    let watchdog = CameraWatchdog::new(events.clone());
+    let archiver = ArchiverEngine::new(catalog.clone(), queue.clone(), events.clone());
 
     let settings_bg = Arc::clone(&settings);
     let port_bg = Arc::clone(&media_port);
+    let catalog_bg = catalog.clone();
+    let queue_bg = queue.clone();
+    let watchdog_bg = watchdog.clone();
+    let events_bg = events.clone();
+    let archiver_bg = archiver.clone();
 
     tauri::Builder::default()
         .manage(AppState {
             settings,
             media_port,
-            archiver: ArchiverEngine::new(),
+            archiver,
+            catalog,
+            queue,
+            watchdog,
+            events,
         })
         .setup(move |_app| {
             tauri::async_runtime::spawn(async move {
-                let bound = media_proxy::spawn_local_media_server(settings_bg).await;
+                queue_bg.spawn_worker(Arc::clone(&settings_bg));
+                watchdog_bg.spawn_monitor(Arc::clone(&settings_bg));
+                notify_router::spawn_notify_router(events_bg.clone(), Arc::clone(&settings_bg));
+                let bound = media_proxy::spawn_local_media_server(
+                    settings_bg,
+                    catalog_bg,
+                    queue_bg,
+                    watchdog_bg,
+                    events_bg,
+                    archiver_bg,
+                )
+                .await;
                 *port_bg.write().await = bound;
             });
             Ok(())
@@ -293,6 +385,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             get_runtime_info,
+            cmd_system_overview,
+            cmd_query_timeline,
+            cmd_list_catalog_dates,
             update_settings,
             cmd_imou_account_login,
             cmd_imou_openapi_connect,

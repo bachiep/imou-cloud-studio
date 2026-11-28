@@ -1,14 +1,17 @@
-use crate::config::AppSettings;
-use crate::drive::{get_drive_quota, refresh_access_token};
-use chrono::Utc;
-use reqwest::Client;
+use crate::catalog::{MediaCatalog, MediaSegment};
+use crate::config::{app_data_dir, AppSettings, CameraEntry};
+use crate::drive::get_drive_quota;
+use crate::events::{EventBus, SystemEvent};
+use crate::upload_queue::UploadQueue;
+use chrono::{NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::process::Command;
-use tokio::sync::{RwLock, Semaphore};
+use tokio::sync::RwLock;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ArchiverStatus {
@@ -19,14 +22,19 @@ pub struct ArchiverStatus {
     pub ffmpeg_available: bool,
 }
 
+/// 24/7 Zero-Gap Continuous RTSP Segmenter (`-f segment`) wired into
+/// `MediaCatalog` + `UploadQueue` + `EventBus`.
 #[derive(Clone)]
 pub struct ArchiverEngine {
     running: Arc<AtomicBool>,
     status: Arc<RwLock<ArchiverStatus>>,
+    catalog: MediaCatalog,
+    queue: UploadQueue,
+    events: EventBus,
 }
 
 impl ArchiverEngine {
-    pub fn new() -> Self {
+    pub fn new(catalog: MediaCatalog, queue: UploadQueue, events: EventBus) -> Self {
         let ffmpeg_ok = std::process::Command::new("ffmpeg")
             .arg("-version")
             .output()
@@ -39,17 +47,22 @@ impl ArchiverEngine {
                 active_workers: 0,
                 uploaded_segments: 0,
                 last_event: if ffmpeg_ok {
-                    "Ready (FFmpeg detected)".to_string()
+                    "Ready (FFmpeg 0-gap continuous segmenter)".to_string()
                 } else {
                     "Idle (install FFmpeg in PATH to enable 24/7 RTSP recording)".to_string()
                 },
                 ffmpeg_available: ffmpeg_ok,
             })),
+            catalog,
+            queue,
+            events,
         }
     }
 
     pub async fn get_status(&self) -> ArchiverStatus {
-        self.status.read().await.clone()
+        let mut st = self.status.read().await.clone();
+        st.uploaded_segments = self.queue.get_stats().await.uploaded_total;
+        st
     }
 
     pub async fn stop(&self) {
@@ -58,6 +71,12 @@ impl ArchiverEngine {
         st.running = false;
         st.active_workers = 0;
         st.last_event = "Archiver paused by user.".to_string();
+        self.events.publish(SystemEvent::ArchiverStateChanged {
+            running: false,
+            active_workers: 0,
+            detail: "Archiver paused by user.".to_string(),
+            ts: Utc::now().timestamp(),
+        });
     }
 
     pub async fn start(&self, settings: Arc<RwLock<AppSettings>>) -> ArchiverStatus {
@@ -66,17 +85,33 @@ impl ArchiverEngine {
         }
         let running = Arc::clone(&self.running);
         let status = Arc::clone(&self.status);
+        let catalog = self.catalog.clone();
+        let queue = self.queue.clone();
+        let events = self.events.clone();
+
         {
             let mut st = status.write().await;
             st.running = true;
-            st.last_event = "24/7 Archiver started.".to_string();
+            st.last_event = "24/7 0-gap continuous archiver started.".to_string();
         }
+        events.publish(SystemEvent::ArchiverStateChanged {
+            running: true,
+            active_workers: 0,
+            detail: "24/7 0-gap continuous archiver started.".to_string(),
+            ts: Utc::now().timestamp(),
+        });
 
         tokio::spawn(async move {
-            let mut last_quota_alert_at = 0i64;
+            let staging_root = app_data_dir().join("staging");
+            let _ = tokio::fs::create_dir_all(&staging_root).await;
+            let mut active_cam_ids: HashSet<String> = HashSet::new();
+            let mut seen_files: HashSet<PathBuf> = HashSet::new();
+            let mut last_quota_check = 0i64;
+
             while running.load(Ordering::SeqCst) {
                 let cfg = settings.read().await.clone();
-                let rtsp_cams: Vec<_> = cfg
+                let seg_secs = cfg.drive.segment_seconds.clamp(30, 1800);
+                let rtsp_cams: Vec<CameraEntry> = cfg
                     .imou
                     .cameras
                     .iter()
@@ -85,129 +120,190 @@ impl ArchiverEngine {
                     .collect();
 
                 if rtsp_cams.is_empty() {
-                    let mut st = status.write().await;
-                    st.last_event = "Waiting for RTSP camera(s) to archive...".to_string();
-                    drop(st);
-                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    status.write().await.last_event = "Waiting for RTSP camera(s) to archive...".to_string();
+                    tokio::time::sleep(Duration::from_secs(5)).await;
                     continue;
                 }
 
-                // Check Google Drive >= 80% quota advisor periodically (every 30 min)
-                if cfg.drive.enabled && Utc::now().timestamp() - last_quota_alert_at > 1800 {
-                    if let Ok(q) = get_drive_quota(&cfg.drive).await {
-                        if q.needs_cleanup {
-                            last_quota_alert_at = Utc::now().timestamp();
-                            let msg = format!(
-                                "Google Drive storage at {:.1}% (>=80%). Open Drive Vault to clean up old dates.",
-                                q.usage_percent
-                            );
-                            status.write().await.last_event = msg.clone();
-                            if cfg.telegram.enabled && !cfg.telegram.bot_token.is_empty() && !cfg.telegram.chat_id.is_empty() {
-                                let _ = crate::telegram::send_message(
-                                    &cfg.telegram.bot_token,
-                                    &cfg.telegram.chat_id,
-                                    &cfg.telegram.topic_id,
-                                    &format!("⚠️ Imou Cloud Studio: {msg}"),
-                                )
-                                .await;
-                            }
-                        }
+                // Spawn one persistent 0-gap FFmpeg segmenter task per camera
+                for cam in &rtsp_cams {
+                    if active_cam_ids.contains(&cam.id) {
+                        continue;
                     }
-                }
+                    active_cam_ids.insert(cam.id.clone());
+                    let cam_clone = cam.clone();
+                    let run_flag = Arc::clone(&running);
+                    let st_clone = Arc::clone(&status);
+                    let ev_clone = events.clone();
+                    let cam_dir = staging_root.join(sanitize_id(&cam.id));
 
-                let max_total = cfg.download_profile.max_total_streams.max(1) as usize;
-                let sem = Arc::new(Semaphore::new(max_total));
-                let mut handles = Vec::new();
+                    tokio::spawn(async move {
+                        let _ = tokio::fs::create_dir_all(&cam_dir).await;
+                        let safe_id = sanitize_id(&cam_clone.id);
+                        let pattern = cam_dir.join(format!("{safe_id}_%Y-%m-%d_%H-%M-%S.mp4"));
+                        let mut backoff = 3u64;
 
-                for cam in rtsp_cams {
-                    if !running.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    let permit = match sem.clone().acquire_owned().await {
-                        Ok(p) => p,
-                        Err(_) => break,
-                    };
-                    let cfg_clone = cfg.clone();
-                    let status_clone = Arc::clone(&status);
-                    let running_clone = Arc::clone(&running);
+                        while run_flag.load(Ordering::SeqCst) {
+                            st_clone.write().await.active_workers += 1;
+                            let mut cmd = Command::new("ffmpeg");
+                            #[cfg(windows)]
+                            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+                            cmd.kill_on_drop(true);
 
-                    handles.push(tokio::spawn(async move {
-                        let _permit = permit;
-                        status_clone.write().await.active_workers += 1;
-                        let out_dir = std::env::temp_dir().join("imou_cloud_studio_staging");
-                        let _ = tokio::fs::create_dir_all(&out_dir).await;
-                        let safe_id: String = cam
-                            .id
-                            .chars()
-                            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                            .collect();
-                        let stamp = Utc::now().format("%Y-%m-%d_%H-%M-%S");
-                        let out_file: PathBuf = out_dir.join(format!("{safe_id}_{stamp}.mp4"));
+                            let spawned = cmd
+                                .args([
+                                    "-hide_banner",
+                                    "-loglevel",
+                                    "error",
+                                    "-rw_timeout",
+                                    "15000000",
+                                    "-rtsp_transport",
+                                    "tcp",
+                                    "-i",
+                                    cam_clone.rtsp_url.trim(),
+                                    "-c",
+                                    "copy",
+                                    "-f",
+                                    "segment",
+                                    "-segment_time",
+                                    &seg_secs.to_string(),
+                                    "-reset_timestamps",
+                                    "1",
+                                    "-strftime",
+                                    "1",
+                                    "-segment_format_options",
+                                    "movflags=+faststart",
+                                ])
+                                .arg(&pattern)
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .spawn();
 
-                        let mut ff = Command::new("ffmpeg");
-                        #[cfg(windows)]
-                        ff.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-                        ff.kill_on_drop(true);
-                        let rec_ok = ff
-                            .args([
-                                "-hide_banner",
-                                "-loglevel",
-                                "error",
-                                "-rw_timeout",
-                                "15000000",
-                                "-rtsp_transport",
-                                "tcp",
-                                "-i",
-                                cam.rtsp_url.trim(),
-                                "-t",
-                                "300",
-                                "-c",
-                                "copy",
-                                "-movflags",
-                                "+faststart",
-                                "-y",
-                            ])
-                            .arg(&out_file)
-                            .status()
-                            .await
-                            .map(|s| s.success())
-                            .unwrap_or(false);
-
-                        if rec_ok && running_clone.load(Ordering::SeqCst) && cfg_clone.drive.enabled {
-                            match refresh_access_token(&cfg_clone.drive).await {
-                                Ok((tok, _)) => {
-                                    match upload_mp4_to_drive(&tok, &cfg_clone.drive.folder_id, &out_file).await {
-                                        Ok(()) => {
-                                            let mut st = status_clone.write().await;
-                                            st.uploaded_segments += 1;
-                                            st.last_event = format!("Archived {} -> Google Drive", cam.name);
+                            match spawned {
+                                Ok(mut child) => {
+                                    ev_clone.log_info(
+                                        "archiver",
+                                        format!("0-gap recording active for {}", cam_clone.name),
+                                    );
+                                    backoff = 3;
+                                    while run_flag.load(Ordering::SeqCst) {
+                                        if let Ok(Some(_)) = child.try_wait() {
+                                            break;
                                         }
-                                        Err(e) => {
-                                            status_clone.write().await.last_event =
-                                                format!("Upload failed for {}: {}", cam.name, e);
-                                        }
+                                        tokio::time::sleep(Duration::from_secs(2)).await;
+                                    }
+                                    if !run_flag.load(Ordering::SeqCst) {
+                                        let _ = child.kill().await;
+                                        let _ = child.wait().await;
                                     }
                                 }
                                 Err(e) => {
-                                    status_clone.write().await.last_event =
-                                        format!("Drive auth failed (re-sign in): {}", e);
+                                    st_clone.write().await.last_event =
+                                        format!("FFmpeg spawn failed for {}: {e}", cam_clone.name);
                                 }
                             }
+
+                            {
+                                let mut st = st_clone.write().await;
+                                if st.active_workers > 0 {
+                                    st.active_workers -= 1;
+                                }
+                            }
+
+                            if run_flag.load(Ordering::SeqCst) {
+                                tokio::time::sleep(Duration::from_secs(backoff)).await;
+                                backoff = (backoff * 2).min(30);
+                            }
                         }
-                        let _ = tokio::fs::remove_file(&out_file).await;
-                        let mut st = status_clone.write().await;
-                        if st.active_workers > 0 {
-                            st.active_workers -= 1;
-                        }
-                    }));
+                    });
                 }
 
-                for h in handles {
-                    let _ = h.await;
+                // Harvest finalized MP4 segments (>3s idle since last write) -> Catalog + UploadQueue
+                let now_sys = SystemTime::now();
+                for cam in &rtsp_cams {
+                    let cam_dir = staging_root.join(sanitize_id(&cam.id));
+                    if let Ok(mut rd) = tokio::fs::read_dir(&cam_dir).await {
+                        while let Ok(Some(entry)) = rd.next_entry().await {
+                            let path = entry.path();
+                            if seen_files.contains(&path) {
+                                continue;
+                            }
+                            if path.extension().and_then(|s| s.to_str()) != Some("mp4") {
+                                continue;
+                            }
+                            let Ok(meta) = entry.metadata().await else { continue };
+                            let size = meta.len();
+                            let modified = meta.modified().unwrap_or(now_sys);
+                            let age = now_sys.duration_since(modified).unwrap_or_default();
+                            // Only pick up closed segments (not the currently-writing segment)
+                            if size < 4096 || age < Duration::from_secs(4) {
+                                continue;
+                            }
+
+                            seen_files.insert(path.clone());
+                            let (start_ts, date_ymd) = parse_stamp_from_path(&path);
+                            let seg_id = format!("seg-{}", uuid::Uuid::new_v4().simple());
+                            let seg = MediaSegment {
+                                segment_id: seg_id.clone(),
+                                cam_id: cam.id.clone(),
+                                cam_name: cam.name.clone(),
+                                date_ymd: date_ymd.clone(),
+                                start_ts,
+                                end_ts: start_ts + seg_secs as i64,
+                                duration_secs: seg_secs,
+                                size_bytes: size,
+                                local_path: path.to_string_lossy().to_string(),
+                                drive_file_id: String::new(),
+                                status: "local_only".to_string(),
+                            };
+                            catalog.upsert_segment(seg).await;
+                            events.publish(SystemEvent::SegmentIndexed {
+                                segment_id: seg_id.clone(),
+                                cam_id: cam.id.clone(),
+                                cam_name: cam.name.clone(),
+                                date_ymd,
+                                size_bytes: size,
+                                ts: Utc::now().timestamp(),
+                            });
+                            queue
+                                .enqueue(
+                                    seg_id,
+                                    cam.id.clone(),
+                                    cam.name.clone(),
+                                    path,
+                                    size,
+                                    cfg.drive.max_staging_gb,
+                                )
+                                .await;
+                            status.write().await.last_event =
+                                format!("Indexed & queued segment for {}", cam.name);
+                        }
+                    }
                 }
-                if running.load(Ordering::SeqCst) {
-                    tokio::time::sleep(Duration::from_secs(5)).await;
+
+                // Periodic Drive >= 80% quota check (every 30 min) -> publishes to EventBus -> NotifyRouter
+                if cfg.drive.enabled && Utc::now().timestamp() - last_quota_check > 1800 {
+                    last_quota_check = Utc::now().timestamp();
+                    if let Ok(q) = get_drive_quota(&cfg.drive).await {
+                        if q.needs_cleanup {
+                            let detail = format!(
+                                "Used {:.1}/{:.1} GB. Open Drive Vault to clean up old dates.",
+                                q.usage_bytes as f64 / 1e9,
+                                q.limit_bytes as f64 / 1e9
+                            );
+                            status.write().await.last_event =
+                                format!("Drive storage {:.1}% (>=80%)", q.usage_percent);
+                            events.publish(SystemEvent::QuotaAlert {
+                                usage_percent: q.usage_percent,
+                                needs_cleanup: true,
+                                detail,
+                                ts: Utc::now().timestamp(),
+                            });
+                        }
+                    }
                 }
+
+                tokio::time::sleep(Duration::from_secs(4)).await;
             }
         });
 
@@ -215,47 +311,21 @@ impl ArchiverEngine {
     }
 }
 
-async fn upload_mp4_to_drive(access_token: &str, folder_id: &str, file_path: &PathBuf) -> Result<(), String> {
-    let bytes = tokio::fs::read(file_path).await.map_err(|e| e.to_string())?;
-    if bytes.len() < 4096 {
-        return Err("Segment too small".to_string());
-    }
-    let filename = file_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("recording.mp4");
-    let meta = if folder_id.is_empty() {
-        serde_json::json!({ "name": filename, "mimeType": "video/mp4" })
-    } else {
-        serde_json::json!({ "name": filename, "mimeType": "video/mp4", "parents": [folder_id] })
-    };
+fn sanitize_id(id: &str) -> String {
+    id.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
 
-    let client = Client::builder().timeout(Duration::from_secs(180)).build().map_err(|e| e.to_string())?;
-    let init = client
-        .post("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true")
-        .bearer_auth(access_token)
-        .header("X-Upload-Content-Type", "video/mp4")
-        .header("X-Upload-Content-Length", bytes.len().to_string())
-        .json(&meta)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let upload_uri = init
-        .headers()
-        .get("location")
-        .and_then(|v| v.to_str().ok())
-        .ok_or("Missing resumable upload Location header")?
-        .to_string();
-
-    let put = client
-        .put(&upload_uri)
-        .header("Content-Type", "video/mp4")
-        .body(bytes)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !put.status().is_success() {
-        return Err(format!("Drive upload HTTP {}", put.status().as_u16()));
+fn parse_stamp_from_path(path: &PathBuf) -> (i64, String) {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if stem.len() >= 19 {
+        let tail = &stem[stem.len() - 19..];
+        if let Ok(ndt) = NaiveDateTime::parse_from_str(tail, "%Y-%m-%d_%H-%M-%S") {
+            let dt = ndt.and_utc();
+            return (dt.timestamp(), dt.format("%Y-%m-%d").to_string());
+        }
     }
-    Ok(())
+    let now = Utc::now();
+    (now.timestamp(), now.format("%Y-%m-%d").to_string())
 }

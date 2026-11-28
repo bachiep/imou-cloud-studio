@@ -194,15 +194,109 @@
     b.onclick = () => switchTab(b.dataset.tab);
   });
   let archiverRunning = false;
+  let sseSource = null;
   async function refreshArchiverStatus() {
     if (!invoke) return;
-    const st = await invoke("cmd_archiver_status").catch(() => null);
-    if (!st) return;
+    const ov = await invoke("cmd_system_overview").catch(() => null);
+    if (!ov) return;
+    const st = ov.archiver || {};
+    const q = ov.uploadQueue || {};
     archiverRunning = !!st.running;
     const btn = document.getElementById("btnToggleArchiver");
     if (btn) btn.textContent = archiverRunning ? t("btn_stop_archiver") : t("btn_start_archiver");
-    setStatus("archiverStatus", `${st.last_event} · Workers: ${st.active_workers} · Uploaded: ${st.uploaded_segments}`, st.running || st.ffmpeg_available);
+    setStatus("archiverStatus", `${st.last_event || ""} · Workers: ${st.active_workers || 0} · Uploaded: ${st.uploaded_segments || 0}`, st.running || st.ffmpeg_available);
+    const qEl = document.getElementById("queueStatsText");
+    if (qEl) {
+      const pendMb = ((q.pending_bytes || 0) / (1024 * 1024)).toFixed(1);
+      const onlineCount = (ov.cameraHealth || []).filter((h) => h.state === "online").length;
+      qEl.textContent = `Pending: ${q.pending_count || 0} (${pendMb} MB) · Synced: ${q.uploaded_total || 0} · Catalog: ${ov.catalogSegments || 0} segs · Cameras Online: ${onlineCount}`;
+    }
   }
+
+  function connectSseEvents() {
+    if (sseSource) { try { sseSource.close(); } catch (_) {} }
+    if (!runtimeInfo.mediaPort || !runtimeInfo.lanAuthToken) return;
+    const url = `http://127.0.0.1:${runtimeInfo.mediaPort}/api/v1/events?token=${encodeURIComponent(runtimeInfo.lanAuthToken)}`;
+    try {
+      sseSource = new EventSource(url);
+      sseSource.onopen = () => {
+        const el = document.getElementById("liveEventLine");
+        if (el) el.textContent = "SSE: Live event stream connected";
+      };
+      sseSource.onmessage = (e) => {
+        try {
+          const ev = JSON.parse(e.data);
+          const el = document.getElementById("liveEventLine");
+          if (el) el.textContent = `[${ev.type}] ${ev.cam_name ? ev.cam_name + ": " : ""}${ev.detail || ev.message || ev.status || ""}`;
+          refreshArchiverStatus();
+        } catch (_) {}
+      };
+    } catch (_) {}
+  }
+
+  function populateTimelineCamSelect() {
+    const sel = document.getElementById("tlCamSelect");
+    if (!sel) return;
+    const prev = sel.value || "all";
+    sel.innerHTML = `<option value="all">${currentLang === "vi" ? "Tất cả Camera" : "All Cameras"}</option>`;
+    (currentSettings?.imou?.cameras || []).forEach((c) => {
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = c.name || c.serial || c.id;
+      sel.appendChild(opt);
+    });
+    sel.value = prev;
+    const dt = document.getElementById("tlDateInput");
+    if (dt && !dt.value) dt.value = new Date().toISOString().slice(0, 10);
+  }
+
+  async function loadPerCameraTimeline(syncDrive) {
+    if (!invoke) return;
+    populateTimelineCamSelect();
+    const camId = document.getElementById("tlCamSelect")?.value || "all";
+    const dateYmd = document.getElementById("tlDateInput")?.value || new Date().toISOString().slice(0, 10);
+    const day = await invoke("cmd_query_timeline", { camId, dateYmd, syncDrive: !!syncDrive }).catch(() => null);
+    if (!day) return;
+    const bar = document.getElementById("tlSlotsBar");
+    if (bar) {
+      bar.innerHTML = "";
+      (day.slots_30m || []).forEach((filled, idx) => {
+        const cell = document.createElement("div");
+        cell.title = `${String(Math.floor(idx / 2)).padStart(2, "0")}:${idx % 2 ? "30" : "00"}`;
+        cell.style.borderRadius = "2px";
+        cell.style.background = filled ? "var(--primary)" : "#e2e8f0";
+        bar.appendChild(cell);
+      });
+    }
+    const sum = document.getElementById("tlSummary");
+    if (sum) {
+      const mb = ((day.total_bytes || 0) / (1024 * 1024)).toFixed(1);
+      sum.textContent = `${day.date_ymd} · ${day.segments.length} segment(s) · ${mb} MB`;
+    }
+    const list = document.getElementById("vaultList");
+    if (day.segments && day.segments.length) {
+      list.innerHTML = "";
+      day.segments.forEach((seg) => {
+        const row = document.createElement("div");
+        row.className = "vault-row";
+        const mb = (seg.size_bytes / (1024 * 1024)).toFixed(1);
+        const timeStr = new Date(seg.start_ts * 1000).toTimeString().slice(0, 8);
+        row.innerHTML = `<span><strong>${escapeHtml(timeStr)}</strong> · ${escapeHtml(seg.cam_name)} <span class="badge">${escapeHtml(seg.status)}</span></span><span class="muted">${mb} MB</span>`;
+        row.onclick = () => {
+          const player = document.getElementById("vaultPlayer");
+          const url = `http://127.0.0.1:${runtimeInfo.mediaPort}/api/v1/stream/vod/${encodeURIComponent(seg.segment_id)}?token=${encodeURIComponent(runtimeInfo.lanAuthToken)}`;
+          player.src = url;
+          player.classList.remove("hidden");
+          document.getElementById("vaultTransport").classList.remove("hidden");
+          player.playbackRate = playRate;
+          player.play().catch(() => {});
+        };
+        list.appendChild(row);
+      });
+    }
+  }
+
+  document.getElementById("btnLoadTimeline").onclick = () => loadPerCameraTimeline(true);
 
   document.getElementById("btnToggleArchiver").onclick = async () => {
     if (!invoke) return;
@@ -436,7 +530,18 @@
     document.getElementById("tgTopicId").value = currentSettings.telegram.topic_id || "";
     document.getElementById("pairLanUrl").textContent = runtimeInfo.lanUrl || (`http://127.0.0.1:${runtimeInfo.mediaPort}`);
     document.getElementById("pairToken").textContent = runtimeInfo.lanAuthToken || "";
+    const pairBox = document.getElementById("pairPayloadBox");
+    if (pairBox) pairBox.value = runtimeInfo.pairPayload || "";
+    const copyBtn = document.getElementById("btnCopyPairPayload");
+    if (copyBtn && pairBox) {
+      copyBtn.onclick = () => {
+        navigator.clipboard?.writeText(pairBox.value).catch(() => {});
+        setStatus("lanStatus", currentLang === "vi" ? "Đã sao chép mã ghép đôi!" : "Copied 1-tap pairing payload!", true);
+      };
+    }
     document.getElementById("chkLanBind").checked = !!currentSettings.lan_bind_all;
+    populateTimelineCamSelect();
+    connectSseEvents();
     const rec = await invoke("cmd_get_device_profile").catch(() => null);
     if (rec) {
       document.getElementById("deviceRecHint").textContent =
