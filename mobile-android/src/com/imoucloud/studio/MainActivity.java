@@ -3,7 +3,9 @@ package com.imoucloud.studio;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.os.Build;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -474,6 +476,61 @@ public final class MainActivity extends Activity {
     }
 
     private void renderDriveVaultTab(LinearLayout body) {
+        // On-Demand Sync Notification Control Card (User chooses when & how many threads!)
+        LinearLayout syncCard = makeCard();
+        syncCard.addView(makeHeading(tr("On-Demand Sync & Notification Bar", "Đồng bộ theo nhu cầu & Thanh thông báo")));
+        TextView tvSyncSt = makeMutedText(CloudSyncService.isRunning
+            ? CloudSyncService.latestSummary
+            : tr("Sync is OFF. Tap Start whenever you want to sync.", "Đồng bộ đang TẮT. Bật bất cứ lúc nào bạn muốn."));
+        syncCard.addView(tvSyncSt);
+
+        // Thread Count Picker (1 | 2 | 3 | 4 threads)
+        LinearLayout thRow = new LinearLayout(this);
+        thRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int t = 1; t <= 4; t++) {
+            final int threads = t;
+            Button tb = makePillBtn(t + tr(" thr", " luồng"), CloudSyncService.configuredThreads == t);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            if (t > 1) tlp.setMargins(dp(4), 0, 0, 0);
+            tb.setLayoutParams(tlp);
+            tb.setOnClickListener(v -> {
+                CloudSyncService.configuredThreads = threads;
+                if (CloudSyncService.isRunning) {
+                    Intent i = new Intent(this, CloudSyncService.class);
+                    i.setAction(CloudSyncService.ACTION_START);
+                    i.putExtra(CloudSyncService.EXTRA_THREADS, threads);
+                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+                }
+                renderUi();
+            });
+            thRow.addView(tb);
+        }
+        syncCard.addView(thRow);
+
+        Button btnToggleSync = makeFullBtn(
+            CloudSyncService.isRunning
+                ? tr("■ Stop Sync Notification", "■ Tắt đồng bộ trên thanh thông báo")
+                : tr("▶ Start Sync (Show Notification Progress)", "▶ Bật đồng bộ ngay (Hiện tiến trình thông báo)"),
+            !CloudSyncService.isRunning
+        );
+        btnToggleSync.setOnClickListener(v -> {
+            if (Build.VERSION.SDK_INT >= 33) {
+                try { requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 411); } catch (Throwable ignored) {}
+            }
+            Intent svc = new Intent(this, CloudSyncService.class);
+            if (CloudSyncService.isRunning) {
+                svc.setAction(CloudSyncService.ACTION_STOP);
+                startService(svc);
+            } else {
+                svc.setAction(CloudSyncService.ACTION_START);
+                svc.putExtra(CloudSyncService.EXTRA_THREADS, CloudSyncService.configuredThreads);
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc); else startService(svc);
+            }
+            handler.postDelayed(this::renderUi, 250);
+        });
+        syncCard.addView(btnToggleSync);
+        body.addView(syncCard);
+
         LinearLayout card = makeCard();
         card.addView(makeHeading(tr("Google Drive Vault", "Kho lưu trữ Google Drive")));
         TextView tvQuota = makeMutedText(cachedQuota != null

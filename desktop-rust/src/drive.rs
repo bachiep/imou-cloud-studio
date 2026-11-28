@@ -331,14 +331,39 @@ pub async fn refresh_access_token(cfg: &DriveConfig) -> Result<(String, i64), St
     Ok((at, exp))
 }
 
-async fn ensure_drive_folder(client: &Client, access_token: &str, folder_name: &str) -> Result<String, String> {
-    let clean_name = folder_name.trim().replace('\'', "");
-    let clean_name = if clean_name.is_empty() { "ImouCloudStudio" } else { &clean_name };
-    let q = format!("mimeType='application/vnd.google-apps.folder' and name='{clean_name}' and trashed=false");
+pub async fn ensure_drive_child_folder(
+    client: &Client,
+    access_token: &str,
+    parent_id: Option<&str>,
+    folder_name: &str,
+) -> Result<String, String> {
+    let clean_name: String = folder_name
+        .trim()
+        .replace('\'', "")
+        .replace('/', "-")
+        .replace('\\', "-");
+    let clean_name = if clean_name.is_empty() {
+        "ImouCloudStudio".to_string()
+    } else {
+        clean_name
+    };
+    let parent_clause = match parent_id.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(pid) => format!("'{pid}' in parents and "),
+        None => String::new(),
+    };
+    let q = format!(
+        "{parent_clause}mimeType='application/vnd.google-apps.folder' and name='{clean_name}' and trashed=false"
+    );
     let resp = client
         .get("https://www.googleapis.com/drive/v3/files")
         .bearer_auth(access_token)
-        .query(&[("q", q.as_str()), ("fields", "files(id,name)"), ("pageSize", "1")])
+        .query(&[
+            ("q", q.as_str()),
+            ("fields", "files(id,name)"),
+            ("pageSize", "1"),
+            ("supportsAllDrives", "true"),
+            ("includeItemsFromAllDrives", "true"),
+        ])
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -348,18 +373,66 @@ async fn ensure_drive_folder(client: &Client, access_token: &str, folder_name: &
             return Ok(id.to_string());
         }
     }
-    let created = client
-        .post("https://www.googleapis.com/drive/v3/files")
-        .bearer_auth(access_token)
-        .json(&serde_json::json!({
+    let body = match parent_id.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(pid) => serde_json::json!({
+            "name": clean_name,
+            "mimeType": "application/vnd.google-apps.folder",
+            "parents": [pid]
+        }),
+        None => serde_json::json!({
             "name": clean_name,
             "mimeType": "application/vnd.google-apps.folder"
-        }))
+        }),
+    };
+    let created = client
+        .post("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true")
+        .bearer_auth(access_token)
+        .json(&body)
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    if !created.status().is_success() {
+        return Err(format!("Create folder '{clean_name}' HTTP {}", created.status().as_u16()));
+    }
     let cv: Value = created.json().await.unwrap_or_default();
-    Ok(cv.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string())
+    cv.get("id")
+        .and_then(|x| x.as_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("Missing folder id for '{clean_name}'"))
+}
+
+/// Automatically ensures organized Drive archive hierarchy:
+/// `<root_folder_name> / <cam_name> / <YYYY-MM-DD>` and returns `(root_id, day_folder_id)`.
+pub async fn ensure_archive_folder_tree(
+    access_token: &str,
+    root_folder_name: &str,
+    existing_root_id: &str,
+    cam_name: &str,
+    date_ymd: &str,
+) -> Result<(String, String), String> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let root_id = if !existing_root_id.trim().is_empty() {
+        existing_root_id.trim().to_string()
+    } else {
+        ensure_drive_child_folder(&client, access_token, None, root_folder_name).await?
+    };
+    let cam_folder = if cam_name.trim().is_empty() { "Camera" } else { cam_name.trim() };
+    let cam_id = ensure_drive_child_folder(&client, access_token, Some(&root_id), cam_folder).await?;
+    let day_folder = if date_ymd.trim().is_empty() {
+        Utc::now().format("%Y-%m-%d").to_string()
+    } else {
+        date_ymd.trim().to_string()
+    };
+    let day_id = ensure_drive_child_folder(&client, access_token, Some(&cam_id), &day_folder).await?;
+    Ok((root_id, day_id))
+}
+
+async fn ensure_drive_folder(client: &Client, access_token: &str, folder_name: &str) -> Result<String, String> {
+    ensure_drive_child_folder(client, access_token, None, folder_name).await
 }
 
 pub async fn list_archived_mp4s(cfg: &DriveConfig) -> Result<Vec<DriveFileItem>, String> {

@@ -2,6 +2,11 @@
 
 All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**) are documented in this file.
 
+## [4.1.1] - 2026-11-29
+### Organized Google Drive Auto-Folder Tree & Safe Tagging
+- **Automatic Drive Folder Hierarchy (`drive.rs`, `upload_queue.rs`)**: Automatically creates and archives every recording into **`<RootFolder> / <CameraName> / <YYYY-MM-DD> / <segment>.mp4`** on Google Drive, auto-recovering `folder_id` if empty.
+- **Safe `appProperties` Tagging**: Tags uploaded segments with `imouStudio=1`, `camId`, and `dateYmd` so vault listing and cleanup stay cleanly scoped.
+
 ## [4.1.0] - 2026-11-29
 ### Complete Zero-Friction UI/UX Redesign (PC + Android)
 - **PC Studio Redesign**: Replaced the cluttered setup wall with a sleek **Left Icon Sidebar**, default **Live Camera Wall** (1/2x2/3x3/4x4), **1-Click Dark/Light Mode**, floating `+ Add Camera` modal with 1-tap Wi-Fi Scan, 1-click Google Drive card, circular accent color swatches, and collapsed Advanced settings.

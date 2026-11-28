@@ -226,12 +226,37 @@ impl UploadQueue {
 
                     let upload_res = match refresh_access_token(&cfg.drive).await {
                         Ok((tok, exp)) => {
+                            let date_ymd = Utc::now().format("%Y-%m-%d").to_string();
+                            let target_folder = match crate::drive::ensure_archive_folder_tree(
+                                &tok,
+                                &cfg.drive.folder_name,
+                                &cfg.drive.folder_id,
+                                &job.cam_name,
+                                &date_ymd,
+                            )
+                            .await
                             {
-                                let mut w = st_task.write().await;
-                                w.drive.access_token = tok.clone();
-                                w.drive.token_expiry_ms = exp;
-                            }
-                            upload_file_streaming(&tok, &cfg.drive.folder_id, &file_path, job.size_bytes).await
+                                Ok((root_id, day_id)) => {
+                                    let mut w = st_task.write().await;
+                                    w.drive.access_token = tok.clone();
+                                    w.drive.token_expiry_ms = exp;
+                                    if w.drive.folder_id.is_empty() && !root_id.is_empty() {
+                                        w.drive.folder_id = root_id;
+                                        let _ = crate::config::save_settings(&w);
+                                    }
+                                    day_id
+                                }
+                                Err(_) => cfg.drive.folder_id.clone(),
+                            };
+                            upload_file_streaming(
+                                &tok,
+                                &target_folder,
+                                &file_path,
+                                job.size_bytes,
+                                &job.cam_id,
+                                &date_ymd,
+                            )
+                            .await
                         }
                         Err(e) => Err(format!("Drive auth failed: {e}")),
                     };
@@ -287,12 +312,15 @@ pub fn retry_backoff_secs(attempts: u32) -> u64 {
     (15u64.saturating_mul(1u64 << shift)).min(600)
 }
 
-/// Zero-RAM-spike streaming resumable upload to Google Drive v3 (reads 64 KiB chunks from disk).
+/// Zero-RAM-spike streaming resumable upload to Google Drive v3 (reads 64 KiB chunks from disk)
+/// into `<Root>/<Camera>/<YYYY-MM-DD>/` with `appProperties` tags so cleanup never touches unrelated Drive files.
 pub async fn upload_file_streaming(
     access_token: &str,
     folder_id: &str,
     file_path: &Path,
     size_bytes: u64,
+    cam_id: &str,
+    date_ymd: &str,
 ) -> Result<String, String> {
     if size_bytes < 4096 {
         return Err("Segment too small (< 4 KiB)".to_string());
@@ -301,10 +329,15 @@ pub async fn upload_file_streaming(
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("recording.mp4");
+    let app_props = serde_json::json!({
+        "imouStudio": "1",
+        "camId": cam_id,
+        "dateYmd": date_ymd
+    });
     let meta = if folder_id.trim().is_empty() {
-        serde_json::json!({ "name": filename, "mimeType": "video/mp4" })
+        serde_json::json!({ "name": filename, "mimeType": "video/mp4", "appProperties": app_props })
     } else {
-        serde_json::json!({ "name": filename, "mimeType": "video/mp4", "parents": [folder_id.trim()] })
+        serde_json::json!({ "name": filename, "mimeType": "video/mp4", "parents": [folder_id.trim()], "appProperties": app_props })
     };
 
     let client = Client::builder()

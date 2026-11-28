@@ -11,7 +11,7 @@
 #>
 param(
   [string]$DistDir = "C:\Temp\imou_cloud_studio_dist",
-  [string]$OutSetupExe = "C:\Temp\ImouCloudStudio-Setup-v4.1.0-x64.exe"
+  [string]$OutSetupExe = "C:\Temp\ImouCloudStudio-Setup-v4.1.1-x64.exe"
 )
 $ErrorActionPreference = "Stop"
 
