@@ -32,8 +32,17 @@ $classesJar = Join-Path $BuildDir "classes.jar"
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 & "$JavaHome\bin\jar.exe" -uf $unalignedApk -C "$BuildDir\dex" classes.dex
 
-Write-Host "[4/5] Aligning APK..."
-& "$BuildTools\zipalign.exe" -f 4 $unalignedApk $alignedApk
+if (Test-Path "$AppDir\lib\arm64-v8a") {
+    Write-Host "[3.5/5] Bundling native Imou ARM64 SDK (.so) libraries..."
+    $soStage = Join-Path $BuildDir "native_stage"
+    New-Item -ItemType Directory -Force -Path "$soStage\lib\arm64-v8a" | Out-Null
+    Copy-Item "$AppDir\lib\arm64-v8a\*.so" "$soStage\lib\arm64-v8a\" -Force
+    & "$JavaHome\bin\jar.exe" -uf0 $unalignedApk -C $soStage lib
+    if ($LASTEXITCODE -ne 0) { throw "jar native lib packaging failed" }
+}
+
+Write-Host "[4/5] Aligning APK (4KB page-aligned for native .so)..."
+& "$BuildTools\zipalign.exe" -p -f 4 $unalignedApk $alignedApk
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 
 Write-Host "[5/5] Signing APK (pachipdz persistent signing key)..."

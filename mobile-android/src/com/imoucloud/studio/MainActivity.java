@@ -110,10 +110,11 @@ public final class MainActivity extends Activity {
         root.addView(top);
 
         int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+        boolean sdkReady = ImouNativeSdkHelper.ensureLoaded();
         TextView sub = new TextView(this);
         sub.setText(tr(
-            "v3.0.0 Pro NVR · " + cores + " CPU threads · Multi-Brand · pachipdz (MIT)",
-            "v3.0.0 Pro NVR · " + cores + " luồng CPU · Đa hãng · pachipdz (MIT)"
+            "v4.0.0 · " + (sdkReady ? "Native Imou SDK READY" : "RTSP/ONVIF") + " · " + cores + " CPU · pachipdz",
+            "v4.0.0 · " + (sdkReady ? "Imou SDK gốc SẴN SÀNG" : "RTSP/ONVIF") + " · " + cores + " CPU · pachipdz"
         ));
         sub.setTextColor(Color.parseColor("#64748B"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);

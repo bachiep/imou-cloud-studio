@@ -1,6 +1,12 @@
 # Changelog
 
-All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**, MIT License) are documented in this file.
+All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**) are documented in this file.
+
+## [4.0.0] - 2026-11-29
+### Native Imou SDK Integration & Source-Available License
+- **Bundled Native Imou ARM64 SDK (Android)**: Integrated native `libCommonSDK.so`, `libnetsdk.so`, `libhwdec.so`, `libCommonLog.so`, `libc++_shared.so` and JNI bindings (`com.iotcom.commonsdk.*`, `com.lc.common.*`) with `ImouNativeSdkHelper` runtime verification and 4KB page-aligned APK packaging (`ImouCloudStudio-Public.apk`, ~25 MB).
+- **Updated License**: Replaced MIT with Source-Available / Non-Commercial License acknowledging third-party native Imou/Dahua SDK libraries and bundled open-source tools (`go2rtc`, `FFmpeg`, `rclone`), with 0% personal credentials committed.
+- **All-in-One Windows Installer (`ImouCloudStudio-Setup-v4.0.0-x64.exe`)**: Bundles `imou-cloud-studio.exe` + `go2rtc.exe` + `ffmpeg.exe` + `rclone.exe` + `WebView2Loader.dll`.
 
 ## [3.0.0] - 2026-11-29
 ### Pro NVR Studio — Embedded `go2rtc` WebRTC (<0.3s) & Pro Android UI
