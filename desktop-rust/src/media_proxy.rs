@@ -325,6 +325,7 @@ fn urlencoding_simple(input: &str) -> String {
 #[derive(Deserialize)]
 struct TokenOnlyQuery {
     token: Option<String>,
+    quality: Option<String>,
 }
 
 async fn api_drive_files(
@@ -487,6 +488,14 @@ async fn api_live_fmp4(
         _ => return (StatusCode::NOT_FOUND, "Camera RTSP URL not configured").into_response(),
     };
 
+    let src_rtsp = if q.quality.as_deref().map(|s| s.eq_ignore_ascii_case("sub")).unwrap_or(false)
+        && !cam.sub_rtsp_url.trim().is_empty()
+    {
+        cam.sub_rtsp_url.trim()
+    } else {
+        cam.rtsp_url.trim()
+    };
+
     let mut cmd = Command::new("ffmpeg");
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -501,7 +510,7 @@ async fn api_live_fmp4(
             "-rtsp_transport",
             "tcp",
             "-i",
-            cam.rtsp_url.trim(),
+            src_rtsp,
             "-c:v",
             "copy",
             "-c:a",
@@ -677,27 +686,33 @@ async fn serve_local_mp4_range(path: &str, headers: &HeaderMap) -> Response {
         headers.get("range").and_then(|v| v.to_str().ok()),
         total,
     );
-    let len = end.saturating_sub(start) + 1;
+    let len = if total == 0 { 0 } else { end.saturating_sub(start) + 1 };
     if file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
         return with_cors((StatusCode::RANGE_NOT_SATISFIABLE, "Invalid range").into_response());
     }
-    let mut buf = vec![0u8; len.min(4 * 1024 * 1024) as usize];
-    let n = match file.read(&mut buf).await {
-        Ok(n) => n,
-        Err(_) => return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "Read error").into_response()),
-    };
-    buf.truncate(n);
-    let actual_end = start + (n as u64).saturating_sub(1);
+    // Stream the exact requested byte range in 64 KiB chunks (0-RAM spike, no 4 MiB truncation)
+    let limited = file.take(len);
+    let stream = futures_util::stream::unfold(limited, |mut reader| async move {
+        let mut buf = vec![0u8; 65536];
+        match reader.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                buf.truncate(n);
+                Some((Ok::<Bytes, std::io::Error>(Bytes::from(buf)), reader))
+            }
+            Err(e) => Some((Err(e), reader)),
+        }
+    });
     let mut b = Response::builder()
         .status(if is_partial { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
         .header("content-type", "video/mp4")
         .header("accept-ranges", "bytes")
-        .header("content-length", n.to_string());
+        .header("content-length", len.to_string());
     if is_partial {
-        b = b.header("content-range", format!("bytes {start}-{actual_end}/{total}"));
+        b = b.header("content-range", format!("bytes {start}-{end}/{total}"));
     }
     with_cors(
-        b.body(Body::from(buf))
+        b.body(Body::from_stream(stream))
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
     )
 }

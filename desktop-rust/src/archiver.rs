@@ -104,7 +104,7 @@ impl ArchiverEngine {
         tokio::spawn(async move {
             let staging_root = app_data_dir().join("staging");
             let _ = tokio::fs::create_dir_all(&staging_root).await;
-            let mut active_cam_ids: HashSet<String> = HashSet::new();
+            let active_cam_ids: Arc<RwLock<HashSet<String>>> = Arc::new(RwLock::new(HashSet::new()));
             let mut seen_files: HashSet<PathBuf> = HashSet::new();
             let mut last_quota_check = 0i64;
 
@@ -127,13 +127,18 @@ impl ArchiverEngine {
 
                 // Spawn one persistent 0-gap FFmpeg segmenter task per camera
                 for cam in &rtsp_cams {
-                    if active_cam_ids.contains(&cam.id) {
-                        continue;
+                    {
+                        let mut active = active_cam_ids.write().await;
+                        if active.contains(&cam.id) {
+                            continue;
+                        }
+                        active.insert(cam.id.clone());
                     }
-                    active_cam_ids.insert(cam.id.clone());
                     let cam_clone = cam.clone();
                     let run_flag = Arc::clone(&running);
                     let st_clone = Arc::clone(&status);
+                    let settings_clone = Arc::clone(&settings);
+                    let active_clone = Arc::clone(&active_cam_ids);
                     let ev_clone = events.clone();
                     let cam_dir = staging_root.join(sanitize_id(&cam.id));
 
@@ -144,6 +149,18 @@ impl ArchiverEngine {
                         let mut backoff = 3u64;
 
                         while run_flag.load(Ordering::SeqCst) {
+                            // Stop recording immediately if the user removed this camera
+                            let still_exists = settings_clone
+                                .read()
+                                .await
+                                .imou
+                                .cameras
+                                .iter()
+                                .any(|c| c.id == cam_clone.id && !c.rtsp_url.trim().is_empty());
+                            if !still_exists {
+                                break;
+                            }
+
                             st_clone.write().await.active_workers += 1;
                             let mut cmd = Command::new("ffmpeg");
                             #[cfg(windows)]
@@ -187,6 +204,18 @@ impl ArchiverEngine {
                                     );
                                     backoff = 3;
                                     while run_flag.load(Ordering::SeqCst) {
+                                        let exists = settings_clone
+                                            .read()
+                                            .await
+                                            .imou
+                                            .cameras
+                                            .iter()
+                                            .any(|c| c.id == cam_clone.id);
+                                        if !exists {
+                                            let _ = child.kill().await;
+                                            let _ = child.wait().await;
+                                            break;
+                                        }
                                         if let Ok(Some(_)) = child.try_wait() {
                                             break;
                                         }
@@ -215,7 +244,13 @@ impl ArchiverEngine {
                                 backoff = (backoff * 2).min(30);
                             }
                         }
+                        active_clone.write().await.remove(&cam_clone.id);
                     });
+                }
+
+                // Prune deleted staging paths so `seen_files` stays O(active staging) forever
+                if seen_files.len() > 256 {
+                    seen_files.retain(|p| p.exists());
                 }
 
                 // Harvest finalized MP4 segments (>3s idle since last write) -> Catalog + UploadQueue

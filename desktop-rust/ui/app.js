@@ -75,8 +75,9 @@
     cams.forEach((c) => {
       const card = document.createElement("div");
       card.className = "cam-card";
+      const qParam = gridCols >= 3 && c.sub_rtsp_url ? "&quality=sub" : "";
       const liveSrc = c.rtsp_url
-        ? `http://127.0.0.1:${runtimeInfo.mediaPort}/api/live/mp4/${encodeURIComponent(c.id)}?token=${encodeURIComponent(runtimeInfo.lanAuthToken)}`
+        ? `http://127.0.0.1:${runtimeInfo.mediaPort}/api/live/mp4/${encodeURIComponent(c.id)}?token=${encodeURIComponent(runtimeInfo.lanAuthToken)}${qParam}`
         : "";
       const safeSub = c.serial || redactRtsp(c.rtsp_url) || "—";
       card.innerHTML = `
@@ -391,7 +392,8 @@
       brand: document.getElementById("rtspBrand").value,
       serial: document.getElementById("rtspSerial").value,
       safetyCode: document.getElementById("rtspSafety").value,
-      rtspUrl: document.getElementById("rtspUrl").value
+      rtspUrl: document.getElementById("rtspUrl").value,
+      subRtspUrl: document.getElementById("rtspSubUrl")?.value || ""
     });
     setStatus("imouStatus", res.message, res.ok);
     currentSettings = await invoke("get_settings");

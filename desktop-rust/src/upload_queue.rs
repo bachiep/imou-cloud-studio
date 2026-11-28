@@ -137,15 +137,36 @@ impl UploadQueue {
         });
     }
 
-    /// Spawn the background disk-backed upload worker with streaming Drive uploads and exponential backoff.
+    /// Spawn the background disk-backed upload worker with true concurrent streaming Drive uploads
+    /// (bounded by hardware-aware semaphore) and exponential backoff retry.
     pub fn spawn_worker(&self, settings: Arc<RwLock<AppSettings>>) {
         let queue = self.clone();
         tokio::spawn(async move {
+            let init_conc = settings
+                .read()
+                .await
+                .download_profile
+                .max_total_streams
+                .max(1)
+                .min(8) as usize;
+            let sem = Arc::new(Semaphore::new(init_conc));
+            let in_flight: Arc<RwLock<std::collections::HashSet<String>>> =
+                Arc::new(RwLock::new(std::collections::HashSet::new()));
+
             loop {
+                let permit = match sem.clone().acquire_owned().await {
+                    Ok(p) => p,
+                    Err(_) => break,
+                };
+
                 let now = Utc::now().timestamp();
                 let next_job = {
                     let mut q = queue.items.write().await;
-                    if let Some(pos) = q.iter().position(|item| item.next_retry_ts <= now) {
+                    let flight = in_flight.read().await;
+                    if let Some(pos) = q
+                        .iter()
+                        .position(|item| item.next_retry_ts <= now && !flight.contains(&item.segment_id))
+                    {
                         q.remove(pos)
                     } else {
                         None
@@ -153,101 +174,109 @@ impl UploadQueue {
                 };
 
                 let Some(mut job) = next_job else {
+                    drop(permit);
                     tokio::time::sleep(Duration::from_secs(3)).await;
                     continue;
                 };
 
-                let cfg = settings.read().await.clone();
-                let file_path = PathBuf::from(&job.file_path);
-                if !file_path.exists() {
-                    queue.persist().await;
-                    continue;
-                }
+                in_flight.write().await.insert(job.segment_id.clone());
+                let q_task = queue.clone();
+                let st_task = Arc::clone(&settings);
+                let flight_task = Arc::clone(&in_flight);
 
-                // Optional Local Disk / NAS copy before cloud upload
-                let local_dir = cfg.drive.local_archive_dir.trim();
-                if !local_dir.is_empty() {
-                    let dest_dir = PathBuf::from(local_dir).join(&job.cam_id);
-                    if tokio::fs::create_dir_all(&dest_dir).await.is_ok() {
-                        if let Some(fname) = file_path.file_name() {
-                            let dest = dest_dir.join(fname);
-                            let _ = tokio::fs::copy(&file_path, &dest).await;
-                        }
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let seg_id_key = job.segment_id.clone();
+                    let cfg = st_task.read().await.clone();
+                    let file_path = PathBuf::from(&job.file_path);
+                    if !file_path.exists() {
+                        q_task.persist().await;
+                        flight_task.write().await.remove(&seg_id_key);
+                        return;
                     }
-                }
 
-                if !cfg.drive.enabled {
-                    // Drive disabled: keep local archive copy if configured, else drop from upload queue
+                    // Optional Local Disk / NAS copy before cloud upload
+                    let local_dir = cfg.drive.local_archive_dir.trim();
                     if !local_dir.is_empty() {
-                        let _ = tokio::fs::remove_file(&file_path).await;
+                        let dest_dir = PathBuf::from(local_dir).join(&job.cam_id);
+                        if tokio::fs::create_dir_all(&dest_dir).await.is_ok() {
+                            if let Some(fname) = file_path.file_name() {
+                                let dest = dest_dir.join(fname);
+                                let _ = tokio::fs::copy(&file_path, &dest).await;
+                            }
+                        }
                     }
-                    queue.persist().await;
-                    continue;
-                }
 
-                let max_conc = cfg.download_profile.max_total_streams.max(1).min(8) as usize;
-                let sem = Arc::new(Semaphore::new(max_conc));
-                let _permit = sem.acquire_owned().await;
+                    if !cfg.drive.enabled {
+                        if !local_dir.is_empty() {
+                            let _ = tokio::fs::remove_file(&file_path).await;
+                        }
+                        q_task.persist().await;
+                        flight_task.write().await.remove(&seg_id_key);
+                        return;
+                    }
 
-                queue.events.publish(SystemEvent::UploadStatusChanged {
-                    segment_id: job.segment_id.clone(),
-                    cam_name: job.cam_name.clone(),
-                    status: "uploading".to_string(),
-                    detail: format!("Streaming {} to Google Drive...", job.cam_name),
-                    ts: Utc::now().timestamp(),
+                    q_task.events.publish(SystemEvent::UploadStatusChanged {
+                        segment_id: job.segment_id.clone(),
+                        cam_name: job.cam_name.clone(),
+                        status: "uploading".to_string(),
+                        detail: format!("Streaming {} to Google Drive...", job.cam_name),
+                        ts: Utc::now().timestamp(),
+                    });
+
+                    let upload_res = match refresh_access_token(&cfg.drive).await {
+                        Ok((tok, exp)) => {
+                            {
+                                let mut w = st_task.write().await;
+                                w.drive.access_token = tok.clone();
+                                w.drive.token_expiry_ms = exp;
+                            }
+                            upload_file_streaming(&tok, &cfg.drive.folder_id, &file_path, job.size_bytes).await
+                        }
+                        Err(e) => Err(format!("Drive auth failed: {e}")),
+                    };
+
+                    match upload_res {
+                        Ok(drive_file_id) => {
+                            let _ = tokio::fs::remove_file(&file_path).await;
+                            q_task.catalog.mark_synced(&job.segment_id, &drive_file_id, true).await;
+                            {
+                                let mut st = q_task.stats.write().await;
+                                st.uploaded_total += 1;
+                                st.last_error.clear();
+                            }
+                            q_task.persist().await;
+                            q_task.events.publish(SystemEvent::UploadStatusChanged {
+                                segment_id: job.segment_id,
+                                cam_name: job.cam_name.clone(),
+                                status: "synced".to_string(),
+                                detail: format!("Archived {} -> Drive ({})", job.cam_name, drive_file_id),
+                                ts: Utc::now().timestamp(),
+                            });
+                        }
+                        Err(err) => {
+                            job.attempts += 1;
+                            job.last_error = err.clone();
+                            let delay = retry_backoff_secs(job.attempts);
+                            job.next_retry_ts = Utc::now().timestamp() + delay as i64;
+                            {
+                                let mut st = q_task.stats.write().await;
+                                st.failed_attempts += 1;
+                                st.last_error = err.clone();
+                            }
+                            q_task.items.write().await.push_back(job.clone());
+                            q_task.persist().await;
+                            q_task.events.publish(SystemEvent::UploadStatusChanged {
+                                segment_id: job.segment_id,
+                                cam_name: job.cam_name,
+                                status: "retry_wait".to_string(),
+                                detail: format!("Retry #{} in {}s: {}", job.attempts, delay, err),
+                                ts: Utc::now().timestamp(),
+                            });
+                        }
+                    }
+                    flight_task.write().await.remove(&seg_id_key);
                 });
-
-                let upload_res = match refresh_access_token(&cfg.drive).await {
-                    Ok((tok, exp)) => {
-                        {
-                            let mut w = settings.write().await;
-                            w.drive.access_token = tok.clone();
-                            w.drive.token_expiry_ms = exp;
-                        }
-                        upload_file_streaming(&tok, &cfg.drive.folder_id, &file_path, job.size_bytes).await
-                    }
-                    Err(e) => Err(format!("Drive auth failed: {e}")),
-                };
-
-                match upload_res {
-                    Ok(drive_file_id) => {
-                        let _ = tokio::fs::remove_file(&file_path).await;
-                        queue.catalog.mark_synced(&job.segment_id, &drive_file_id, true).await;
-                        {
-                            let mut st = queue.stats.write().await;
-                            st.uploaded_total += 1;
-                            st.last_error.clear();
-                        }
-                        queue.persist().await;
-                        queue.events.publish(SystemEvent::UploadStatusChanged {
-                            segment_id: job.segment_id,
-                            cam_name: job.cam_name.clone(),
-                            status: "synced".to_string(),
-                            detail: format!("Archived {} -> Drive ({})", job.cam_name, drive_file_id),
-                            ts: Utc::now().timestamp(),
-                        });
-                    }
-                    Err(err) => {
-                        job.attempts += 1;
-                        job.last_error = err.clone();
-                        let delay = retry_backoff_secs(job.attempts);
-                        job.next_retry_ts = Utc::now().timestamp() + delay as i64;
-                        {
-                            let mut st = queue.stats.write().await;
-                            st.failed_attempts += 1;
-                            st.last_error = err.clone();
-                        }
-                        queue.items.write().await.push_back(job.clone());
-                        queue.persist().await;
-                        queue.events.publish(SystemEvent::UploadStatusChanged {
-                            segment_id: job.segment_id,
-                            cam_name: job.cam_name,
-                            status: "retry_wait".to_string(),
-                            detail: format!("Retry #{} in {}s: {}", job.attempts, delay, err),
-                            ts: Utc::now().timestamp(),
-                        });
-                    }
-                }
             }
         });
     }

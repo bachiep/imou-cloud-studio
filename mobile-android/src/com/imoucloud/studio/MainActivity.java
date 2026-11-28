@@ -109,8 +109,8 @@ public final class MainActivity extends Activity {
         int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
         TextView sub = new TextView(this);
         sub.setText(tr(
-            "v2.0.0 · " + cores + " CPU threads · Multi-Brand · Signed by pachipdz (MIT)",
-            "v2.0.0 · " + cores + " luồng CPU · Đa hãng · Signed by pachipdz (MIT)"
+            "v2.0.1 · " + cores + " CPU threads · Multi-Brand · Signed by pachipdz (MIT)",
+            "v2.0.1 · " + cores + " luồng CPU · Đa hãng · Signed by pachipdz (MIT)"
         ));
         sub.setTextColor(Color.parseColor("#64748B"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
@@ -301,7 +301,24 @@ public final class MainActivity extends Activity {
         tlBar.setCoveredSlots(slots);
         tlBar.setOnScrubListener(min -> {
             tvClock.setTextColor(Color.parseColor("#0F172A"));
-            tvClock.setText(String.format(Locale.US, "%02d:%02d · Google Drive", min / 60, min % 60));
+            tvClock.setText(String.format(Locale.US, "%02d:%02d", min / 60, min % 60));
+            if (cachedHostTimeline != null && cachedHostTimeline.ok && !cachedHostTimeline.segments.isEmpty()) {
+                HostV1Client.VodSegment best = cachedHostTimeline.segments.get(0);
+                int bestDiff = Integer.MAX_VALUE;
+                for (HostV1Client.VodSegment s : cachedHostTimeline.segments) {
+                    int segMin = (int) (((s.startTs % 86400L) + 86400L) % 86400L) / 60;
+                    int diff = Math.abs(segMin - min);
+                    if (diff < bestDiff) {
+                        bestDiff = diff;
+                        best = s;
+                    }
+                }
+                tvClock.setText(String.format(Locale.US, "%02d:%02d · %s [%s]", min / 60, min % 60, best.camName, best.status));
+                player.setVisibility(View.VISIBLE);
+                player.setVideoURI(Uri.parse(best.streamUrl));
+                player.start();
+                return;
+            }
             if (!chronoFiles.isEmpty()) {
                 int bestIdx = 0;
                 int bestDiff = Integer.MAX_VALUE;

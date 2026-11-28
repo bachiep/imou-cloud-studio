@@ -2,6 +2,14 @@
 
 All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**, MIT License) are documented in this file.
 
+## [2.0.1] - 2026-11-28
+### Bug Fixes & Performance Polish
+- **True Concurrent Upload Worker Pool (`upload_queue.rs`)**: Replaced per-iteration semaphore with a shared hardware-aware `Semaphore` + `in_flight` guard so multiple cameras upload to Google Drive concurrently without head-of-line blocking.
+- **Zero-Truncation Local Staging VOD Streaming (`media_proxy.rs`)**: Upgraded `serve_local_mp4_range` to stream the exact requested byte range in 64 KiB chunks (`AsyncReadExt::take(len)`), fixing 4 MiB truncation on full `200 OK` requests and keeping RAM flat.
+- **Live Camera Removal & Memory Bound (`archiver.rs`)**: Per-camera 0-gap FFmpeg workers immediately stop and reap FFmpeg when a camera is removed, and `seen_files` auto-prunes deleted staging paths for long-running 24/7 uptime.
+- **Dual-Stream HD/SD Support (`media_proxy.rs`, `index.html`, `app.js`)**: Added `?quality=sub` routing on live fMP4/HLS endpoints + optional Sub-Stream RTSP input in PC Setup; 3-col & 4-col PC live grids automatically use SD sub-streams when configured.
+- **Android PC Host 24h Timeline Scrubbing (`MainActivity.java`)**: Fixed `TimelineBarView` scrubbing to seek directly across synced PC Host `VodSegment` streams when paired (with seamless fallback to Standalone Drive).
+
 ## [2.0.0] - 2026-11-28
 ### Modular System Architecture Upgrade (PC Rust + Android)
 - **EventBus & Real-Time SSE (`events.rs`, `GET /api/v1/events`)**: Added typed `SystemEvent` broadcast bus with recent history ring and Server-Sent Events streaming to PC UI & Android clients.
