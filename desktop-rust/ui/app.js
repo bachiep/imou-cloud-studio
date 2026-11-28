@@ -316,17 +316,20 @@
     };
   });
 
-  document.getElementById("btnImouAccountLogin").onclick = async () => {
-    if (!invoke) return;
-    setStatus("imouStatus", "Signing in...", true);
-    const res = await invoke("cmd_imou_account_login", {
-      region: document.getElementById("imouRegion").value,
-      identifier: document.getElementById("accId").value,
-      password: document.getElementById("accPass").value
-    });
-    setStatus("imouStatus", res.message, res.ok);
-    if (res.ok) currentSettings = await invoke("get_settings");
-  };
+  const accLoginBtn = document.getElementById("btnImouAccountLogin");
+  if (accLoginBtn) {
+    accLoginBtn.onclick = async () => {
+      if (!invoke) return;
+      setStatus("imouStatus", "Signing in...", true);
+      const res = await invoke("cmd_imou_account_login", {
+        region: document.getElementById("imouRegion").value,
+        identifier: document.getElementById("accId")?.value || "",
+        password: document.getElementById("accPass")?.value || ""
+      });
+      setStatus("imouStatus", res.message, res.ok);
+      if (res.ok) currentSettings = await invoke("get_settings");
+    };
+  }
 
   document.getElementById("btnImouOpenApi").onclick = async () => {
     if (!invoke) return;
@@ -524,10 +527,16 @@
       applyI18n();
     }
     document.getElementById("imouRegion").value = currentSettings.imou.region || "sg";
-    document.getElementById("accId").value = currentSettings.imou.account_identifier || "";
+    const accEl = document.getElementById("accId");
+    if (accEl) accEl.value = currentSettings.imou.account_identifier || "";
     document.getElementById("openAppId").value = currentSettings.imou.app_id || "";
     document.getElementById("drvClientId").value = currentSettings.drive.client_id || "";
     document.getElementById("drvFolder").value = currentSettings.drive.folder_name || "ImouCloudStudio";
+    const sc = await invoke("cmd_sidecar_status").catch(() => null);
+    const rtBadge = document.getElementById("runtimeBadge");
+    if (sc && rtBadge) {
+      rtBadge.textContent = `FFmpeg: ${sc.ffmpeg_found ? "READY" : "Missing"} · rclone: ${sc.rclone_found ? "READY" : "Missing"}`;
+    }
     document.getElementById("tgChatId").value = currentSettings.telegram.chat_id || "";
     document.getElementById("tgTopicId").value = currentSettings.telegram.topic_id || "";
     document.getElementById("pairLanUrl").textContent = runtimeInfo.lanUrl || (`http://127.0.0.1:${runtimeInfo.mediaPort}`);

@@ -35,11 +35,7 @@ pub struct ArchiverEngine {
 
 impl ArchiverEngine {
     pub fn new(catalog: MediaCatalog, queue: UploadQueue, events: EventBus) -> Self {
-        let ffmpeg_ok = std::process::Command::new("ffmpeg")
-            .arg("-version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
+        let ffmpeg_ok = crate::sidecar::resolve_binary("ffmpeg").is_some();
         Self {
             running: Arc::new(AtomicBool::new(false)),
             status: Arc::new(RwLock::new(ArchiverStatus {
@@ -162,7 +158,7 @@ impl ArchiverEngine {
                             }
 
                             st_clone.write().await.active_workers += 1;
-                            let mut cmd = Command::new("ffmpeg");
+                            let mut cmd = Command::new(crate::sidecar::ffmpeg_bin());
                             #[cfg(windows)]
                             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
                             cmd.kill_on_drop(true);

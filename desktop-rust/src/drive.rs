@@ -215,12 +215,97 @@ pub async fn start_drive_oauth_loopback(
     }
 }
 
+pub fn rclone_drive_conf_path() -> std::path::PathBuf {
+    crate::config::app_data_dir().join("rclone_drive.conf")
+}
+
+/// 1-Click Google Drive Sign-In using bundled `rclone authorize "drive"` (zero Client ID/Secret needed).
+pub async fn start_drive_1click_rclone(folder_name: &str) -> DriveOAuthOutcome {
+    let (access_token, refresh_token, exp_ms) = match crate::sidecar::run_rclone_drive_authorize().await {
+        Ok(t) => t,
+        Err(msg) => {
+            return DriveOAuthOutcome {
+                ok: false,
+                message: msg,
+                refresh_token: String::new(),
+                access_token: String::new(),
+                token_expiry_ms: 0,
+                folder_id: String::new(),
+            };
+        }
+    };
+
+    // Persist managed rclone_drive.conf so token auto-refresh works seamlessly without user Client ID
+    let expiry_iso = chrono::DateTime::from_timestamp_millis(exp_ms)
+        .unwrap_or_else(Utc::now)
+        .to_rfc3339();
+    let tok_json = serde_json::json!({
+        "access_token": access_token,
+        "token_type": "Bearer",
+        "refresh_token": refresh_token,
+        "expiry": expiry_iso
+    });
+    let conf_text = format!("[gdrive]\ntype = drive\nscope = drive\ntoken = {}\n", tok_json);
+    let _ = tokio::fs::write(rclone_drive_conf_path(), conf_text).await;
+
+    let client = Client::builder().timeout(Duration::from_secs(15)).build().unwrap();
+    let folder_id = ensure_drive_folder(&client, &access_token, folder_name)
+        .await
+        .unwrap_or_default();
+
+    DriveOAuthOutcome {
+        ok: !access_token.is_empty(),
+        message: "Connected to Google Drive (1-Click Sign-In)!".to_string(),
+        refresh_token,
+        access_token,
+        token_expiry_ms: exp_ms,
+        folder_id,
+    }
+}
+
 pub async fn refresh_access_token(cfg: &DriveConfig) -> Result<(String, i64), String> {
     if !cfg.access_token.is_empty() && Utc::now().timestamp_millis() < cfg.token_expiry_ms - 120_000 {
         return Ok((cfg.access_token.clone(), cfg.token_expiry_ms));
     }
-    if cfg.refresh_token.is_empty() || cfg.client_id.is_empty() {
-        return Err("Google Drive credentials not configured.".to_string());
+    // If user signed in via 1-Click rclone OAuth (no custom Client ID), refresh via managed rclone_drive.conf
+    if cfg.client_id.trim().is_empty() {
+        let conf_path = rclone_drive_conf_path();
+        if conf_path.is_file() {
+            if let Some(rc_exe) = crate::sidecar::resolve_binary("rclone") {
+                let mut cmd = tokio::process::Command::new(rc_exe);
+                #[cfg(windows)]
+                cmd.creation_flags(0x0800_0000);
+                cmd.kill_on_drop(true);
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    cmd.args(["--config"])
+                        .arg(&conf_path)
+                        .args(["about", "gdrive:", "--json"])
+                        .output(),
+                )
+                .await;
+                if let Ok(raw) = tokio::fs::read_to_string(&conf_path).await {
+                    for line in raw.lines() {
+                        if let Some((k, v)) = line.split_once('=') {
+                            if k.trim() == "token" {
+                                if let Ok(jv) = serde_json::from_str::<Value>(v.trim()) {
+                                    if let Some(at) = jv.get("access_token").and_then(|x| x.as_str()) {
+                                        if !at.is_empty() {
+                                            let exp = Utc::now().timestamp_millis() + 3300 * 1000;
+                                            return Ok((at.to_string(), exp));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return Err("Google Drive credentials not configured. Click 'Sign In with Google'.".to_string());
+    }
+    if cfg.refresh_token.is_empty() {
+        return Err("Google Drive refresh token missing.".to_string());
     }
     let client = Client::builder().timeout(Duration::from_secs(12)).build().map_err(|e| e.to_string())?;
     let resp = client

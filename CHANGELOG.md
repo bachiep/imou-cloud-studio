@@ -2,6 +2,13 @@
 
 All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**, MIT License) are documented in this file.
 
+## [2.1.0] - 2026-11-28
+### All-in-One Windows Installer & Real 1-Click Runtime
+- **All-in-One Windows Installer (`ImouCloudStudio-Setup-v2.1.0-x64.exe`)**: Single self-extracting installer bundling `imou-cloud-studio.exe`, `WebView2Loader.dll`, `bin/ffmpeg.exe`, and `bin/rclone.exe`, automatically installing to `%LOCALAPPDATA%\ImouCloudStudio` and creating Desktop & Start Menu shortcuts.
+- **Real 1-Click Google Drive Sign-In (`sidecar.rs`, `drive.rs`)**: Click **"Sign In with Google (1-Click)"** with ZERO Client ID / Client Secret required — uses bundled `rclone authorize "drive"` (Google-verified Desktop OAuth) with automatic token refresh via managed `rclone_drive.conf`. Custom Google Cloud Client ID remains available under *Advanced*.
+- **Zero-PATH Bundled Sidecar Resolution (`sidecar.rs`)**: `media_proxy.rs` and `archiver.rs` automatically resolve bundled `<exe_dir>/bin/ffmpeg.exe` and `rclone.exe` so live fMP4/HLS streaming, snapshots, and 24/7 0-gap recording work immediately out of the box.
+- **Imou OpenAPI Live Stream Resolution (`imou.rs`)**: Automatically fetches live stream URLs (`getLiveStreamInfo`) for OpenAPI-discovered cameras, and promotes Smart LAN ONVIF + Multi-Brand RTSP as the default connection flow.
+
 ## [2.0.1] - 2026-11-28
 ### Bug Fixes & Performance Polish
 - **True Concurrent Upload Worker Pool (`upload_queue.rs`)**: Replaced per-iteration semaphore with a shared hardware-aware `Semaphore` + `in_flight` guard so multiple cameras upload to Google Drive concurrently without head-of-line blocking.

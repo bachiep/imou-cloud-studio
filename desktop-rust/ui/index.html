@@ -11,7 +11,7 @@
     <div class="brand">
       <span class="dot"></span>
       <strong id="brandTitle">Imou Cloud Studio</strong>
-      <span class="badge">v2.0.1 · by pachipdz</span>
+      <span class="badge">v2.1 · by pachipdz</span>
     </div>
     <nav class="nav-tabs" id="mainNav">
       <button class="tab-btn active" data-tab="wizard" data-i18n="nav_setup">Setup</button>
@@ -32,14 +32,13 @@
         <h2 data-i18n="wiz_title">Welcome to Imou Cloud Studio</h2>
         <p class="muted" data-i18n="wiz_sub">Connect your own Imou cameras, Google Drive, and optional Telegram Bot. All credentials stay 100% local on your computer.</p>
 
-        <!-- Step 1: Imou Cameras -->
+        <!-- Step 1: Cameras (Smart LAN / Multi-Brand RTSP / Imou OpenAPI) -->
         <div class="section-block">
           <div class="section-head">
-            <h3 data-i18n="step1_title">1. Connect Imou Cameras</h3>
+            <h3 data-i18n="step1_title">1. Connect Cameras (Imou / Multi-Brand)</h3>
             <div class="seg-track" id="imouModeTabs">
-              <button class="seg-btn active" data-mode="account" data-i18n="mode_account">Imou Account</button>
-              <button class="seg-btn" data-mode="openapi" data-i18n="mode_openapi">OpenAPI</button>
-              <button class="seg-btn" data-mode="rtsp" data-i18n="mode_rtsp">Manual RTSP</button>
+              <button class="seg-btn active" data-mode="rtsp" data-i18n="mode_rtsp">Smart LAN / RTSP</button>
+              <button class="seg-btn" data-mode="openapi" data-i18n="mode_openapi">Imou OpenAPI</button>
             </div>
           </div>
 
@@ -52,14 +51,6 @@
             </select>
           </div>
 
-          <div id="imouForm-account" class="imou-mode-form">
-            <div class="grid-2">
-              <input id="accId" type="text" data-i18n-placeholder="ph_email" placeholder="Imou Email or Phone" />
-              <input id="accPass" type="password" data-i18n-placeholder="ph_pass" placeholder="Password" />
-            </div>
-            <button id="btnImouAccountLogin" class="btn primary" data-i18n="btn_signin_imou">Sign In to Imou</button>
-          </div>
-
           <div id="imouForm-openapi" class="imou-mode-form hidden">
             <div class="grid-2">
               <input id="openAppId" type="text" placeholder="Imou OpenAPI AppId (open.imoulife.com)" />
@@ -68,7 +59,7 @@
             <button id="btnImouOpenApi" class="btn primary" data-i18n="btn_connect_openapi">Connect & Discover Cameras</button>
           </div>
 
-          <div id="imouForm-rtsp" class="imou-mode-form hidden">
+          <div id="imouForm-rtsp" class="imou-mode-form">
             <div class="grid-3">
               <select id="rtspBrand">
                 <option value="imou">Imou (rtsp://admin:SafetyCode@IP:554/cam/realmonitor?channel=1&amp;subtype=0)</option>
@@ -96,19 +87,22 @@
           <div id="imouStatus" class="status-msg"></div>
         </div>
 
-        <!-- Step 2: Google Drive -->
+        <!-- Step 2: Google Drive (1-Click Sign-In — No Client ID required) -->
         <div class="section-block">
-          <h3 data-i18n="step2_title">2. Connect Your Google Drive</h3>
-          <div class="grid-2">
-            <input id="drvClientId" type="text" placeholder="Google OAuth Client ID (Desktop App)" />
-            <input id="drvClientSecret" type="password" placeholder="Google OAuth Client Secret" />
+          <div class="section-head">
+            <h3 data-i18n="step2_title">2. Connect Your Google Drive</h3>
+            <span id="runtimeBadge" class="badge">Runtime: checking...</span>
           </div>
           <div class="grid-2">
             <input id="drvFolder" type="text" value="ImouCloudStudio" data-i18n-placeholder="ph_folder" placeholder="Drive Folder Name" />
-            <button id="btnDriveOAuth" class="btn primary" data-i18n="btn_drive_signin">Sign In with Google (Browser)</button>
+            <button id="btnDriveOAuth" class="btn primary" data-i18n="btn_drive_signin">Sign In with Google (1-Click)</button>
           </div>
-          <details class="rclone-box">
-            <summary data-i18n="rclone_toggle">Or import existing rclone.conf snippet</summary>
+          <details class="rclone-box" style="margin-top:8px">
+            <summary>Advanced: Custom Google Cloud OAuth Client ID / rclone.conf</summary>
+            <div class="grid-2" style="margin-top:8px">
+              <input id="drvClientId" type="text" placeholder="Optional: Google OAuth Client ID (Desktop App)" />
+              <input id="drvClientSecret" type="password" placeholder="Optional: Google OAuth Client Secret" />
+            </div>
             <textarea id="rcloneSnippet" rows="3" placeholder="[gdrive]&#10;client_id = ...&#10;token = {&quot;refresh_token&quot;:&quot;...&quot;}"></textarea>
             <button id="btnImportRclone" class="btn" data-i18n="btn_import_rclone">Import rclone.conf</button>
           </details>

@@ -384,7 +384,7 @@ async fn api_live_hls(
         let active_map = Arc::clone(&st.hls_active);
         let cid_bg = cam_id.clone();
         tokio::spawn(async move {
-            let mut cmd = Command::new("ffmpeg");
+            let mut cmd = Command::new(crate::sidecar::ffmpeg_bin());
             #[cfg(windows)]
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
             cmd.kill_on_drop(true);
@@ -496,7 +496,7 @@ async fn api_live_fmp4(
         cam.rtsp_url.trim()
     };
 
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(crate::sidecar::ffmpeg_bin());
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     cmd.kill_on_drop(true);
@@ -770,7 +770,7 @@ async fn api_v1_snapshot(
     } else {
         cam.rtsp_url.trim()
     };
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(crate::sidecar::ffmpeg_bin());
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     cmd.kill_on_drop(true);

@@ -6,6 +6,7 @@ pub mod events;
 pub mod imou;
 pub mod media_proxy;
 pub mod notify_router;
+pub mod sidecar;
 pub mod telegram;
 pub mod upload_queue;
 pub mod watchdog;
@@ -222,24 +223,37 @@ async fn cmd_remove_camera(state: State<'_, AppState>, cam_id: String) -> Result
 }
 
 #[tauri::command]
+async fn cmd_sidecar_status() -> Result<sidecar::SidecarStatus, String> {
+    Ok(sidecar::get_sidecar_status())
+}
+
+#[tauri::command]
 async fn cmd_drive_oauth_signin(
     state: State<'_, AppState>,
     client_id: String,
     client_secret: String,
     folder_name: String,
 ) -> Result<DriveOAuthOutcome, String> {
-    let out = start_drive_oauth_loopback(&client_id, &client_secret, &folder_name).await;
+    let out = if client_id.trim().is_empty() {
+        drive::start_drive_1click_rclone(&folder_name).await
+    } else {
+        start_drive_oauth_loopback(&client_id, &client_secret, &folder_name).await
+    };
     if out.ok {
         let mut cfg = state.settings.write().await;
         cfg.drive.enabled = true;
-        cfg.drive.client_id = client_id;
-        cfg.drive.client_secret = client_secret;
+        cfg.drive.client_id = client_id.trim().to_string();
+        cfg.drive.client_secret = client_secret.trim().to_string();
         if !out.refresh_token.is_empty() {
             cfg.drive.refresh_token = out.refresh_token.clone();
         }
         cfg.drive.access_token = out.access_token.clone();
         cfg.drive.token_expiry_ms = out.token_expiry_ms;
-        cfg.drive.folder_name = folder_name;
+        cfg.drive.folder_name = if folder_name.trim().is_empty() {
+            "ImouCloudStudio".to_string()
+        } else {
+            folder_name.trim().to_string()
+        };
         cfg.drive.folder_id = out.folder_id.clone();
         let _ = save_settings(&cfg);
     }
@@ -400,6 +414,7 @@ pub fn run() {
             cmd_cleanup_drive_files,
             cmd_discover_lan_cameras,
             cmd_get_device_profile,
+            cmd_sidecar_status,
             cmd_archiver_status,
             cmd_archiver_toggle,
             cmd_test_telegram

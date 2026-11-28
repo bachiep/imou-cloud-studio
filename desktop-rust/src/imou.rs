@@ -200,6 +200,40 @@ pub async fn connect_openapi(region: &str, app_id: &str, app_secret: &str) -> Im
         next_bind_id = last_bind_id;
     }
 
+    // Best-effort fetch of live HLS stream URLs via Imou OpenAPI `getLiveStreamInfo`
+    for cam in cameras.iter_mut().take(24) {
+        if cam.serial.is_empty() {
+            continue;
+        }
+        let body = build_openapi_body(
+            app_id,
+            app_secret,
+            json!({
+                "token": token,
+                "deviceId": cam.serial,
+                "channelId": "0"
+            }),
+        );
+        if let Ok(resp) = client
+            .post(format!("{base}/getLiveStreamInfo"))
+            .json(&body)
+            .send()
+            .await
+        {
+            if let Ok(v) = resp.json::<Value>().await {
+                if let Some(streams) = v.pointer("/result/data/streams").and_then(|x| x.as_array()) {
+                    if let Some(hls) = streams
+                        .iter()
+                        .filter_map(|s| s.get("hls").and_then(|u| u.as_str()))
+                        .find(|u| !u.trim().is_empty())
+                    {
+                        cam.hls_url = hls.trim().to_string();
+                    }
+                }
+            }
+        }
+    }
+
     ImouAuthResult {
         ok: true,
         message: format!("Connected to Imou OpenAPI ({region}). Found {} camera(s).", cameras.len()),
