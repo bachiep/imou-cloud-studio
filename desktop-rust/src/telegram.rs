@@ -9,11 +9,11 @@ pub struct TelegramTestResult {
     pub message: String,
 }
 
-pub async fn send_test_message(
+pub async fn send_message(
     bot_token: &str,
     chat_id: &str,
     topic_id: &str,
-    lang: &str,
+    text: &str,
 ) -> TelegramTestResult {
     let tok = bot_token.trim();
     let cid = chat_id.trim();
@@ -23,11 +23,6 @@ pub async fn send_test_message(
             message: "Bot Token and Chat ID are required.".to_string(),
         };
     }
-    let text = if lang.eq_ignore_ascii_case("vi") {
-        "Imou Cloud Studio đã kết nối thành công với Bot Telegram của bạn! (by pachipdz)"
-    } else {
-        "Imou Cloud Studio connected successfully to your Telegram Bot! (by pachipdz)"
-    };
 
     let mut body = json!({
         "chat_id": cid,
@@ -57,7 +52,7 @@ pub async fn send_test_message(
             if status.is_success() && v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false) {
                 TelegramTestResult {
                     ok: true,
-                    message: "Test message delivered to Telegram!".to_string(),
+                    message: "Message delivered to Telegram!".to_string(),
                 }
             } else {
                 let desc = v
@@ -75,4 +70,18 @@ pub async fn send_test_message(
             message: format!("Network error contacting Telegram: {e}"),
         },
     }
+}
+
+pub async fn send_test_message(
+    bot_token: &str,
+    chat_id: &str,
+    topic_id: &str,
+    lang: &str,
+) -> TelegramTestResult {
+    let text = if lang.eq_ignore_ascii_case("vi") {
+        "Imou Cloud Studio đã kết nối thành công với Bot Telegram của bạn! (by pachipdz)"
+    } else {
+        "Imou Cloud Studio connected successfully to your Telegram Bot! (by pachipdz)"
+    };
+    send_message(bot_token, chat_id, topic_id, text).await
 }

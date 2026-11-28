@@ -346,6 +346,85 @@ async fn api_live_hls(
     }
 }
 
+/// Low-latency live fragmented MP4 stream (`/api/live/mp4/:cam_id`) that plays natively
+/// inside Windows WebView2 (Edge/Chromium), Chrome, Firefox, Safari, and Android VideoView
+/// with zero JS player dependencies (`-c:v copy -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof`).
+async fn api_live_fmp4(
+    State(st): State<ProxyState>,
+    headers: HeaderMap,
+    AxumPath(cam_id): AxumPath<String>,
+    Query(q): Query<TokenOnlyQuery>,
+) -> Response {
+    use tokio::io::AsyncReadExt;
+
+    let cfg = st.settings.read().await.clone();
+    if !is_authorized(&headers, q.token.as_deref(), &cfg.lan_auth_token) {
+        return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+    }
+    let cam = match cfg.imou.cameras.iter().find(|c| c.id == cam_id) {
+        Some(c) if !c.rtsp_url.trim().is_empty() => c.clone(),
+        _ => return (StatusCode::NOT_FOUND, "Camera RTSP URL not configured").into_response(),
+    };
+
+    let mut child = match Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-rtsp_transport",
+            "tcp",
+            "-i",
+            cam.rtsp_url.trim(),
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-f",
+            "mp4",
+            "-movflags",
+            "frag_keyframe+empty_moov+default_base_moof",
+            "pipe:1",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return (StatusCode::SERVICE_UNAVAILABLE, "FFmpeg not found in PATH").into_response(),
+    };
+
+    let mut stdout = match child.stdout.take() {
+        Some(s) => s,
+        None => {
+            let _ = child.kill().await;
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed capturing FFmpeg stdout").into_response();
+        }
+    };
+
+    let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(32);
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 32768];
+        loop {
+            match stdout.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if tx.send(Ok(Bytes::copy_from_slice(&buf[..n]))).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = child.kill().await;
+    });
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "video/mp4")
+        .header("cache-control", "no-store")
+        .body(Body::from_stream(tokio_stream_from_mpsc(rx)))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 pub async fn spawn_local_media_server(settings: Arc<RwLock<AppSettings>>) -> u16 {
     let cfg = settings.read().await.clone();
     let host = if cfg.lan_bind_all { "0.0.0.0" } else { "127.0.0.1" };
@@ -361,6 +440,7 @@ pub async fn spawn_local_media_server(settings: Arc<RwLock<AppSettings>>) -> u16
         .route("/api/cameras", get(api_cameras))
         .route("/api/drive/files", get(api_drive_files))
         .route("/api/drive/stream", get(api_drive_stream))
+        .route("/api/live/mp4/:cam_id", get(api_live_fmp4))
         .route("/api/live/hls/:cam_id/:file_name", get(api_live_hls))
         .with_state(state);
 
@@ -368,4 +448,18 @@ pub async fn spawn_local_media_server(settings: Arc<RwLock<AppSettings>>) -> u16
         let _ = axum::serve(listener, app).await;
     });
     port
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_auth_enforces_header_or_query_match() {
+        let mut hdrs = HeaderMap::new();
+        assert!(!is_authorized(&hdrs, None, "secret-123"));
+        assert!(is_authorized(&hdrs, Some("secret-123"), "secret-123"));
+        hdrs.insert("x-imou-token", HeaderValue::from_static("secret-123"));
+        assert!(is_authorized(&hdrs, None, "secret-123"));
+    }
 }

@@ -2,6 +2,14 @@
 
 All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**, MIT License) are documented in this file.
 
+## [1.2.1] - 2026-11-28
+### Fixed & Improved
+- **Windows WebView2 Native Live Video (`/api/live/mp4/:cam_id`)**: Added low-latency fragmented MP4 (`frag_keyframe+empty_moov+default_base_moof`) live streaming so live cameras play natively in Windows WebView2/Chrome/Edge/Android with zero JS player dependencies.
+- **UTF-8 BOM Resilience (`config.rs`)**: Strips leading UTF-8 BOM (`\u{feff}`) when loading `config.json` so Windows Notepad/PowerShell edits never reset user settings.
+- **Real `>= 80%` Drive Storage Telegram Alert (`archiver.rs` + `telegram.rs`)**: Sends the actual storage percentage warning message instead of the generic test message.
+- **Android Live Tab Camera Management**: Added long-press to remove cameras + persistent local keystore for seamless in-place APK upgrades.
+- **Expanded Rust Unit Tests**: Added unit tests for BOM config parsing, hardware concurrency bounds, and HTTP token auth.
+
 ## [1.2.0] - 2026-11-28
 ### Added
 - **Multi-Brand Camera Support (PC & Android)**: Built-in presets & RTSP/HLS ingestion for **Imou, Dahua, Hikvision, EZVIZ, TP-Link Tapo, Reolink, ONVIF, and go2rtc / MediaMTX** relays — unlimited cameras.

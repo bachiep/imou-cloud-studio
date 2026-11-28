@@ -29,7 +29,10 @@
   function switchTab(name) {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
-    if (name === "cameras") renderCameras();
+    if (name === "cameras") {
+      renderCameras();
+      refreshArchiverStatus();
+    }
     if (name === "vault") loadVault();
   }
 
@@ -59,8 +62,8 @@
     cams.forEach((c) => {
       const card = document.createElement("div");
       card.className = "cam-card";
-      const hlsSrc = c.rtsp_url
-        ? `http://127.0.0.1:${runtimeInfo.mediaPort}/api/live/hls/${encodeURIComponent(c.id)}/index.m3u8?token=${encodeURIComponent(runtimeInfo.lanAuthToken)}`
+      const liveSrc = c.rtsp_url
+        ? `http://127.0.0.1:${runtimeInfo.mediaPort}/api/live/mp4/${encodeURIComponent(c.id)}?token=${encodeURIComponent(runtimeInfo.lanAuthToken)}`
         : "";
       card.innerHTML = `
         <div class="cam-card-head">
@@ -70,7 +73,7 @@
             <button class="btn" style="padding:3px 8px;font-size:12px" data-fs="1" title="Fullscreen">[ ]</button>
           </div>
         </div>
-        ${hlsSrc ? `<video class="video-player" style="max-height:220px;margin:6px 0" controls muted playsinline src="${escapeHtml(hlsSrc)}"></video>` : ""}
+        ${liveSrc ? `<video class="video-player" style="max-height:220px;margin:6px 0" controls muted playsinline src="${escapeHtml(liveSrc)}"></video>` : ""}
         <div class="muted" style="margin-bottom:8px;word-break:break-all">${escapeHtml(c.serial || c.rtsp_url || "—")}</div>
         <button class="btn" data-remove="${escapeHtml(c.id)}">Remove</button>
       `;

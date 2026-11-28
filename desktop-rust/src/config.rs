@@ -218,10 +218,15 @@ pub fn config_file_path() -> PathBuf {
     PathBuf::from("imou-cloud-studio.config.json")
 }
 
+pub fn parse_settings_json(raw: &str) -> AppSettings {
+    let clean = raw.trim_start_matches('\u{feff}').trim();
+    serde_json::from_str::<AppSettings>(clean).unwrap_or_default()
+}
+
 pub fn load_settings() -> AppSettings {
     let path = config_file_path();
     match std::fs::read_to_string(&path) {
-        Ok(raw) => serde_json::from_str::<AppSettings>(&raw).unwrap_or_default(),
+        Ok(raw) => parse_settings_json(&raw),
         Err(_) => AppSettings::default(),
     }
 }
@@ -253,5 +258,22 @@ mod tests {
         assert!(cfg.drive.refresh_token.is_empty());
         assert!(cfg.telegram.bot_token.is_empty());
         assert!(!cfg.lan_auth_token.is_empty());
+    }
+
+    #[test]
+    fn parse_settings_strips_utf8_bom_safely() {
+        let raw = "\u{feff}{\"setup_completed\":true,\"workspace_name\":\"My Studio\",\"lan_auth_token\":\"tok-123\"}";
+        let parsed = parse_settings_json(raw);
+        assert!(parsed.setup_completed);
+        assert_eq!(parsed.workspace_name, "My Studio");
+        assert_eq!(parsed.lan_auth_token, "tok-123");
+    }
+
+    #[test]
+    fn hardware_recommendation_returns_valid_bounds() {
+        let rec = recommended_concurrency_for_device();
+        assert!(rec.cpu_cores >= 1);
+        assert!(rec.recommended_per_cam >= 1 && rec.recommended_per_cam <= 8);
+        assert!(rec.recommended_total >= 4 && rec.recommended_total <= 64);
     }
 }

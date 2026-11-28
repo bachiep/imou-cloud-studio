@@ -103,11 +103,11 @@ impl ArchiverEngine {
                             );
                             status.write().await.last_event = msg.clone();
                             if cfg.telegram.enabled && !cfg.telegram.bot_token.is_empty() && !cfg.telegram.chat_id.is_empty() {
-                                let _ = crate::telegram::send_test_message(
+                                let _ = crate::telegram::send_message(
                                     &cfg.telegram.bot_token,
                                     &cfg.telegram.chat_id,
                                     &cfg.telegram.topic_id,
-                                    &cfg.language,
+                                    &format!("⚠️ Imou Cloud Studio: {msg}"),
                                 )
                                 .await;
                             }

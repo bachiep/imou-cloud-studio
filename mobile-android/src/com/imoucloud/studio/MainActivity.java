@@ -201,6 +201,19 @@ public final class MainActivity extends Activity {
                         livePlayer.setVideoURI(Uri.parse(url));
                         livePlayer.start();
                     });
+                    final int camIdx = i;
+                    camBtn.setOnLongClickListener(v -> {
+                        try {
+                            JSONArray next = new JSONArray();
+                            for (int j = 0; j < cams.length(); j++) {
+                                if (j != camIdx) next.put(cams.get(j));
+                            }
+                            store.setSavedCamerasJson(next.toString());
+                            Toast.makeText(this, tr("Removed camera: ", "Đã xóa camera: ") + name, Toast.LENGTH_SHORT).show();
+                            renderUi();
+                        } catch (Throwable ignored) {}
+                        return true;
+                    });
                     card.addView(camBtn);
                 }
             }
