@@ -1,8 +1,8 @@
 use crate::config::AppSettings;
-use crate::drive::refresh_access_token;
+use crate::drive::{list_archived_mp4s, refresh_access_token};
 use axum::{
     body::Body,
-    extract::{Query, State},
+    extract::{Path as AxumPath, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
@@ -15,8 +15,10 @@ use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::process::Command;
 use tokio::sync::{mpsc, RwLock};
 
 #[derive(Clone)]
@@ -29,6 +31,7 @@ struct CachedCdnUrl {
 pub struct ProxyState {
     pub settings: Arc<RwLock<AppSettings>>,
     cdn_cache: Arc<RwLock<HashMap<String, CachedCdnUrl>>>,
+    hls_active: Arc<RwLock<HashMap<String, i64>>>,
     http: Client,
 }
 
@@ -42,6 +45,7 @@ impl ProxyState {
         Self {
             settings,
             cdn_cache: Arc::new(RwLock::new(HashMap::new())),
+            hls_active: Arc::new(RwLock::new(HashMap::new())),
             http,
         }
     }
@@ -212,6 +216,136 @@ fn urlencoding_simple(input: &str) -> String {
     url::form_urlencoded::byte_serialize(input.as_bytes()).collect()
 }
 
+#[derive(Deserialize)]
+struct TokenOnlyQuery {
+    token: Option<String>,
+}
+
+async fn api_drive_files(
+    State(st): State<ProxyState>,
+    headers: HeaderMap,
+    Query(q): Query<TokenOnlyQuery>,
+) -> Response {
+    let cfg = st.settings.read().await.clone();
+    if !is_authorized(&headers, q.token.as_deref(), &cfg.lan_auth_token) {
+        return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+    }
+    match list_archived_mp4s(&cfg.drive).await {
+        Ok(files) => Json(json!({ "ok": true, "files": files })).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "ok": false, "error": e }))).into_response(),
+    }
+}
+
+fn hls_dir_for_cam(cam_id: &str) -> PathBuf {
+    let safe: String = cam_id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    std::env::temp_dir().join("imou_cloud_studio_hls").join(safe)
+}
+
+/// On-demand RTSP -> HLS remuxer (0% video transcode CPU, `-c:v copy`) for any camera brand
+/// (Imou, Dahua, Hikvision, EZVIZ, Tapo, Reolink, ONVIF). Auto-stops when idle.
+async fn api_live_hls(
+    State(st): State<ProxyState>,
+    headers: HeaderMap,
+    AxumPath((cam_id, file_name)): AxumPath<(String, String)>,
+    Query(q): Query<TokenOnlyQuery>,
+) -> Response {
+    let cfg = st.settings.read().await.clone();
+    if !is_authorized(&headers, q.token.as_deref(), &cfg.lan_auth_token) {
+        return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+    }
+    if file_name.contains("..") || file_name.contains('/') || file_name.contains('\\') {
+        return (StatusCode::BAD_REQUEST, "Invalid segment name").into_response();
+    }
+    let cam = match cfg.imou.cameras.iter().find(|c| c.id == cam_id) {
+        Some(c) if !c.rtsp_url.trim().is_empty() => c.clone(),
+        _ => return (StatusCode::NOT_FOUND, "Camera RTSP URL not configured").into_response(),
+    };
+
+    let dir = hls_dir_for_cam(&cam_id);
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    let now = Utc::now().timestamp();
+    let should_spawn = {
+        let mut map = st.hls_active.write().await;
+        let prev = map.get(&cam_id).copied().unwrap_or(0);
+        map.insert(cam_id.clone(), now);
+        now - prev > 65
+    };
+
+    if should_spawn {
+        let out_m3u8 = dir.join("index.m3u8");
+        let rtsp = cam.rtsp_url.trim().to_string();
+        let active_map = Arc::clone(&st.hls_active);
+        let cid_bg = cam_id.clone();
+        tokio::spawn(async move {
+            let mut child = match Command::new("ffmpeg")
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-rtsp_transport",
+                    "tcp",
+                    "-i",
+                    &rtsp,
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "aac",
+                    "-f",
+                    "hls",
+                    "-hls_time",
+                    "2",
+                    "-hls_list_size",
+                    "4",
+                    "-hls_flags",
+                    "delete_segments+append_list",
+                ])
+                .arg(&out_m3u8)
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(_) => {
+                    active_map.write().await.remove(&cid_bg);
+                    return;
+                }
+            };
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                let last_touch = active_map.read().await.get(&cid_bg).copied().unwrap_or(0);
+                if Utc::now().timestamp() - last_touch > 60 {
+                    let _ = child.kill().await;
+                    active_map.write().await.remove(&cid_bg);
+                    break;
+                }
+            }
+        });
+    }
+
+    let target_file = dir.join(&file_name);
+    for _ in 0..20 {
+        if tokio::fs::metadata(&target_file).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+
+    match tokio::fs::read(&target_file).await {
+        Ok(bytes) => {
+            let ct = if file_name.ends_with(".m3u8") {
+                "application/vnd.apple.mpegurl"
+            } else {
+                "video/mp2t"
+            };
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("content-type", ct)
+                .header("cache-control", "no-cache")
+                .body(Body::from(bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "HLS stream warming up (ensure FFmpeg is installed)").into_response(),
+    }
+}
+
 pub async fn spawn_local_media_server(settings: Arc<RwLock<AppSettings>>) -> u16 {
     let cfg = settings.read().await.clone();
     let host = if cfg.lan_bind_all { "0.0.0.0" } else { "127.0.0.1" };
@@ -225,7 +359,9 @@ pub async fn spawn_local_media_server(settings: Arc<RwLock<AppSettings>>) -> u16
     let app = Router::new()
         .route("/api/health", get(api_health))
         .route("/api/cameras", get(api_cameras))
+        .route("/api/drive/files", get(api_drive_files))
         .route("/api/drive/stream", get(api_drive_stream))
+        .route("/api/live/hls/:cam_id/:file_name", get(api_live_hls))
         .with_state(state);
 
     tokio::spawn(async move {

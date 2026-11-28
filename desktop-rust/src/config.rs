@@ -8,12 +8,14 @@ use uuid::Uuid;
 pub struct CameraEntry {
     pub id: String,
     pub name: String,
+    pub brand: String, // "imou" | "dahua" | "hikvision" | "ezviz" | "tapo" | "reolink" | "onvif"
     pub serial: String,
     pub channel: u32,
     pub safety_code: String,
     pub rtsp_url: String,
+    pub hls_url: String,
     pub model: String,
-    pub source: String, // "account" | "openapi" | "rtsp"
+    pub source: String, // "account" | "openapi" | "rtsp" | "onvif"
     pub online: bool,
 }
 
@@ -22,10 +24,12 @@ impl Default for CameraEntry {
         Self {
             id: Uuid::new_v4().to_string(),
             name: String::new(),
+            brand: "imou".to_string(),
             serial: String::new(),
             channel: 0,
             safety_code: String::new(),
             rtsp_url: String::new(),
+            hls_url: String::new(),
             model: String::new(),
             source: "rtsp".to_string(),
             online: false,
@@ -173,6 +177,8 @@ pub fn recommended_concurrency_for_device() -> DeviceHardwareRecommendation {
 #[serde(default)]
 pub struct AppSettings {
     pub setup_completed: bool,
+    pub workspace_name: String,
+    pub accent_color: String, // "#ea580c" | "#2563eb" | "#059669" | "#334155"
     pub language: String, // "auto" | "en" | "vi"
     pub timezone: String,
     pub lan_port: u16,
@@ -188,6 +194,8 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             setup_completed: false,
+            workspace_name: "Imou Cloud Studio".to_string(),
+            accent_color: "#ea580c".to_string(),
             language: "auto".to_string(),
             timezone: "UTC".to_string(),
             lan_port: 18088,

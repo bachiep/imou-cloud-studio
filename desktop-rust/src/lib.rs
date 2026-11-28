@@ -102,6 +102,7 @@ async fn cmd_imou_openapi_connect(
 async fn cmd_add_rtsp_camera(
     state: State<'_, AppState>,
     name: String,
+    brand: Option<String>,
     serial: String,
     safety_code: String,
     rtsp_url: String,
@@ -109,14 +110,17 @@ async fn cmd_add_rtsp_camera(
     let probe = probe_rtsp_camera(&rtsp_url).await;
     let online = probe.is_ok();
     let msg = probe.unwrap_or_else(|e| format!("Saved (offline warning: {e})"));
+    let brand_clean = brand.unwrap_or_else(|| "imou".to_string()).trim().to_ascii_lowercase();
     let cam = CameraEntry {
-        id: format!("rtsp-{}", uuid::Uuid::new_v4().simple()),
+        id: format!("cam-{}", uuid::Uuid::new_v4().simple()),
         name: if name.trim().is_empty() { "Camera".to_string() } else { name.trim().to_string() },
+        brand: if brand_clean.is_empty() { "imou".to_string() } else { brand_clean },
         serial: serial.trim().to_string(),
         channel: 0,
         safety_code: safety_code.trim().to_string(),
         rtsp_url: rtsp_url.trim().to_string(),
-        model: "RTSP".to_string(),
+        hls_url: String::new(),
+        model: "RTSP/ONVIF".to_string(),
         source: "rtsp".to_string(),
         online,
     };

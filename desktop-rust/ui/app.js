@@ -33,8 +33,23 @@
     if (name === "vault") loadVault();
   }
 
+  let gridCols = 2;
+  let vaultLimit = 8;
+  let vaultFilesCache = [];
+  let playRate = 1.0;
+
+  function applyBranding() {
+    if (!currentSettings) return;
+    const name = currentSettings.workspace_name || "Imou Cloud Studio";
+    const accent = currentSettings.accent_color || "#ea580c";
+    document.getElementById("brandTitle").textContent = name;
+    document.title = name;
+    document.documentElement.style.setProperty("--primary", accent);
+  }
+
   function renderCameras() {
     const grid = document.getElementById("cameraGrid");
+    grid.style.gridTemplateColumns = `repeat(${gridCols}, minmax(0, 1fr))`;
     const cams = currentSettings?.imou?.cameras || [];
     if (!cams.length) {
       grid.innerHTML = `<p class="muted">${t("empty_cams")}</p>`;
@@ -44,14 +59,26 @@
     cams.forEach((c) => {
       const card = document.createElement("div");
       card.className = "cam-card";
+      const hlsSrc = c.rtsp_url
+        ? `http://127.0.0.1:${runtimeInfo.mediaPort}/api/live/hls/${encodeURIComponent(c.id)}/index.m3u8?token=${encodeURIComponent(runtimeInfo.lanAuthToken)}`
+        : "";
       card.innerHTML = `
         <div class="cam-card-head">
           <strong>${escapeHtml(c.name || c.serial)}</strong>
-          <span class="badge">${escapeHtml(c.source.toUpperCase())}</span>
+          <div>
+            <span class="badge">${escapeHtml((c.brand || c.source || "CAM").toUpperCase())}</span>
+            <button class="btn" style="padding:3px 8px;font-size:12px" data-fs="1" title="Fullscreen">[ ]</button>
+          </div>
         </div>
-        <div class="muted">${escapeHtml(c.serial || c.rtsp_url || "—")}</div>
+        ${hlsSrc ? `<video class="video-player" style="max-height:220px;margin:6px 0" controls muted playsinline src="${escapeHtml(hlsSrc)}"></video>` : ""}
+        <div class="muted" style="margin-bottom:8px;word-break:break-all">${escapeHtml(c.serial || c.rtsp_url || "—")}</div>
         <button class="btn" data-remove="${escapeHtml(c.id)}">Remove</button>
       `;
+      const vid = card.querySelector("video");
+      const fsBtn = card.querySelector("[data-fs]");
+      if (fsBtn && vid) {
+        fsBtn.onclick = () => vid.requestFullscreen?.().catch(() => {});
+      }
       card.querySelector("[data-remove]").onclick = async () => {
         if (!invoke) return;
         const nextCams = await invoke("cmd_remove_camera", { camId: c.id });
@@ -60,6 +87,41 @@
       };
       grid.appendChild(card);
     });
+  }
+
+  function renderVaultList() {
+    const list = document.getElementById("vaultList");
+    if (!vaultFilesCache.length) {
+      list.innerHTML = `<p class="muted">${t("empty_vault")}</p>`;
+      return;
+    }
+    list.innerHTML = "";
+    const shown = vaultFilesCache.slice(0, vaultLimit);
+    shown.forEach((f) => {
+      const row = document.createElement("div");
+      row.className = "vault-row";
+      const mb = (f.size_bytes / (1024 * 1024)).toFixed(1);
+      row.innerHTML = `<span><strong>${escapeHtml(f.name)}</strong></span><span class="muted">${mb} MB</span>`;
+      row.onclick = () => {
+        const player = document.getElementById("vaultPlayer");
+        const url = `http://127.0.0.1:${runtimeInfo.mediaPort}/api/drive/stream?fileId=${encodeURIComponent(f.id)}&token=${encodeURIComponent(runtimeInfo.lanAuthToken)}`;
+        player.src = url;
+        player.classList.remove("hidden");
+        document.getElementById("vaultTransport").classList.remove("hidden");
+        player.playbackRate = playRate;
+        player.play().catch(() => {});
+      };
+      list.appendChild(row);
+    });
+    if (vaultFilesCache.length > vaultLimit) {
+      const more = document.createElement("button");
+      more.className = "btn";
+      more.textContent = currentLang === "vi"
+        ? `Mở rộng thêm (${vaultFilesCache.length - vaultLimit} cuộn) ▾`
+        : `Show more (${vaultFilesCache.length - vaultLimit} more) ▾`;
+      more.onclick = () => { vaultLimit += 20; renderVaultList(); };
+      list.appendChild(more);
+    }
   }
 
   async function loadVault() {
@@ -80,25 +142,9 @@
           `<strong>Drive: ${usedGb} GB / ${limGb} GB (${quota.usage_percent}%)</strong><span class="${quota.needs_cleanup ? "status-msg err" : "muted"}">${warn}</span>`;
       }
       const files = await invoke("cmd_list_drive_files");
-      if (!files.length) {
-        list.innerHTML = `<p class="muted">${t("empty_vault")}</p>`;
-        return;
-      }
-      list.innerHTML = "";
-      files.forEach((f) => {
-        const row = document.createElement("div");
-        row.className = "vault-row";
-        const mb = (f.size_bytes / (1024 * 1024)).toFixed(1);
-        row.innerHTML = `<span><strong>${escapeHtml(f.name)}</strong></span><span class="muted">${mb} MB</span>`;
-        row.onclick = () => {
-          const player = document.getElementById("vaultPlayer");
-          const url = `http://127.0.0.1:${runtimeInfo.mediaPort}/api/drive/stream?fileId=${encodeURIComponent(f.id)}&token=${encodeURIComponent(runtimeInfo.lanAuthToken)}`;
-          player.src = url;
-          player.classList.remove("hidden");
-          player.play().catch(() => {});
-        };
-        list.appendChild(row);
-      });
+      vaultFilesCache = Array.isArray(files) ? files : [];
+      vaultLimit = 8;
+      renderVaultList();
     } catch (err) {
       list.innerHTML = `<p class="status-msg err">${escapeHtml(String(err))}</p>`;
     }
@@ -166,10 +212,56 @@
     if (res.ok) currentSettings = await invoke("get_settings");
   };
 
+  document.querySelectorAll("#gridLayoutTabs .seg-btn").forEach((btn) => {
+    btn.onclick = () => {
+      gridCols = parseInt(btn.dataset.cols, 10) || 2;
+      document.querySelectorAll("#gridLayoutTabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderCameras();
+    };
+  });
+
+  const vp = document.getElementById("vaultPlayer");
+  document.getElementById("btnSeekM30").onclick = () => { vp.currentTime = Math.max(0, vp.currentTime - 30); };
+  document.getElementById("btnSeekM15").onclick = () => { vp.currentTime = Math.max(0, vp.currentTime - 15); };
+  document.getElementById("btnSeekP15").onclick = () => { vp.currentTime = vp.currentTime + 15; };
+  document.getElementById("btnSeekP30").onclick = () => { vp.currentTime = vp.currentTime + 30; };
+  document.getElementById("btnPlaySpeed").onclick = () => {
+    const rates = [1.0, 1.5, 2.0, 0.5];
+    playRate = rates[(rates.indexOf(playRate) + 1) % rates.length];
+    vp.playbackRate = playRate;
+    document.getElementById("btnPlaySpeed").textContent = `${playRate.toFixed(1)}x`;
+  };
+
+  const brandTemplates = {
+    imou: "rtsp://admin:SafetyCode@192.168.1.50:554/cam/realmonitor?channel=1&subtype=0",
+    dahua: "rtsp://admin:password@192.168.1.50:554/cam/realmonitor?channel=1&subtype=0",
+    hikvision: "rtsp://admin:password@192.168.1.50:554/Streaming/Channels/101",
+    ezviz: "rtsp://admin:VerifyCode@192.168.1.50:554/h264_stream",
+    tapo: "rtsp://user:password@192.168.1.50:554/stream1",
+    reolink: "rtsp://admin:password@192.168.1.50:554/h264Preview_01_main",
+    onvif: "rtsp://user:password@192.168.1.50:554/stream"
+  };
+  document.getElementById("rtspBrand").onchange = (e) => {
+    const urlEl = document.getElementById("rtspUrl");
+    if (!urlEl.value.trim() || urlEl.value.includes("192.168.1.50")) {
+      urlEl.value = brandTemplates[e.target.value] || brandTemplates.onvif;
+    }
+  };
+
+  document.getElementById("btnSavePersonalize").onclick = async () => {
+    if (!invoke || !currentSettings) return;
+    currentSettings.workspace_name = document.getElementById("wsNameInput").value.trim() || "Imou Cloud Studio";
+    currentSettings.accent_color = document.getElementById("wsAccentInput").value || "#ea580c";
+    await invoke("update_settings", { next: currentSettings });
+    applyBranding();
+    setStatus("personalizeStatus", currentLang === "vi" ? "Đã áp dụng cá nhân hóa!" : "Personalization applied!", true);
+  };
+
   document.getElementById("btnAddRtsp").onclick = async () => {
     if (!invoke) return;
     const res = await invoke("cmd_add_rtsp_camera", {
       name: document.getElementById("rtspName").value,
+      brand: document.getElementById("rtspBrand").value,
       serial: document.getElementById("rtspSerial").value,
       safetyCode: document.getElementById("rtspSafety").value,
       rtspUrl: document.getElementById("rtspUrl").value
@@ -305,6 +397,10 @@
           ? `Thiết bị phát hiện: ${rec.cpu_cores} luồng CPU (${rec.tier}) · Đề xuất: ${rec.recommended_per_cam} luồng/cam, tối đa ${rec.recommended_total} luồng tổng.`
           : `Detected hardware: ${rec.cpu_cores} CPU threads (${rec.tier}) · Recommended: ${rec.recommended_per_cam}/cam, max ${rec.recommended_total} total.`;
     }
+    document.getElementById("wsNameInput").value = currentSettings.workspace_name || "Imou Cloud Studio";
+    document.getElementById("wsAccentInput").value = currentSettings.accent_color || "#ea580c";
+    applyBranding();
+    refreshArchiverStatus();
     if (currentSettings.download_profile) {
       document.getElementById("dlMode").value = currentSettings.download_profile.mode || "auto";
       document.getElementById("dlPerCam").value = currentSettings.download_profile.streams_per_camera || 2;

@@ -17,6 +17,13 @@ public final class SetupStore {
         this.prefs = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    public String getWorkspaceName() { return prefs.getString("workspace_name", "Imou Cloud Studio"); }
+    public void setWorkspaceName(String v) { prefs.edit().putString("workspace_name", v).apply(); }
+    public String getAccentHex() { return prefs.getString("accent_hex", "#EA580C"); }
+    public void setAccentHex(String v) { prefs.edit().putString("accent_hex", v).apply(); }
+    public String getSavedCamerasJson() { return prefs.getString("saved_cameras_json", "[]"); }
+    public void setSavedCamerasJson(String v) { prefs.edit().putString("saved_cameras_json", v).apply(); }
+
     public String getLang() { return prefs.getString("lang", "auto"); }
     public void setLang(String v) { prefs.edit().putString("lang", v).apply(); }
 

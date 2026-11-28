@@ -2,6 +2,13 @@
 
 All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**, MIT License) are documented in this file.
 
+## [1.2.0] - 2026-11-28
+### Added
+- **Multi-Brand Camera Support (PC & Android)**: Built-in presets & RTSP/HLS ingestion for **Imou, Dahua, Hikvision, EZVIZ, TP-Link Tapo, Reolink, ONVIF, and go2rtc / MediaMTX** relays — unlimited cameras.
+- **Single-Ingest On-Demand Live HLS Proxy (Rust)**: `/api/live/hls/:cam_id/index.m3u8` remuxes RTSP (`-c:v copy`, 0% video transcode CPU, auto-stops after 60s idle) so PC Live Grid (`1 | 2 | 3 | 4` columns + corner fullscreen `[ ]`) and paired Android devices share one camera connection cleanly.
+- **Full 4-Tab Android Public App**: Upgraded to **Live | 24h Timeline (`TimelineBarView` with clustered event dots underneath) | Drive Vault (`>=80%` cleanup + 8-row pagination) | Setup & Personalization** (custom Workspace Name + Theme Accent Color).
+- **Workspace Personalization (PC & Android)**: Users can customize their Workspace Name and primary Accent Color (`Orange | Blue | Emerald | Slate`), plus speed (`0.5x..2x`) & `-30s/-15s/+15s/+30s` transport controls.
+
 ## [1.1.0] - 2026-11-28
 ### Added
 - **24/7 Background Archiver Engine (Rust)**: Added `desktop-rust/src/archiver.rs` with Start/Stop UI controls, device-aware concurrency semaphore, FFmpeg RTSP→MP4 `+faststart` segmenting, resumable Drive v3 upload, and automatic Telegram notification when Drive quota reaches `>= 80%`.

@@ -24,15 +24,18 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Public International Android Edition of Imou Cloud Studio v1.1.0 (Bilingual EN / VI).
- * Zero hardcoded personal credentials — includes 3 clean tabs:
- * 1. Setup (Imou OpenAPI, PC Host Pair, Google Drive, Telegram, Hardware Threads)
- * 2. Drive Vault (Quota >=80% Cleanup Advisor + Fast CDN Read-Ahead Video Player)
- * 3. Smart LAN Scan (1-tap ONVIF/Imou camera discovery on local Wi-Fi)
+ * Public International Android Edition of Imou Cloud Studio v1.2.0 (Bilingual EN / VI).
+ * Zero hardcoded personal credentials — 100% open-source MIT, multi-brand (Imou, Dahua,
+ * Hikvision, EZVIZ, Tapo, Reolink, ONVIF/RTSP, go2rtc/MediaMTX).
+ * 4 Pro Tabs: Live Grid | 24h Timeline Playback | Drive Vault (>=80% Cleanup) | Setup & Personalization.
  * Signed by pachipdz (MIT License).
  */
 public final class MainActivity extends Activity {
@@ -40,7 +43,10 @@ public final class MainActivity extends Activity {
     private DriveStreamProxy streamProxy;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean isVi;
-    private int activeTab = 0; // 0=Setup, 1=Drive Vault, 2=LAN Scan
+    private int activeTab = 0; // 0=Live, 1=Playback, 2=Drive Vault, 3=Setup
+    private List<CloudApiClient.DriveFileRow> cachedDriveFiles = new ArrayList<>();
+    private CloudApiClient.DriveQuotaState cachedQuota = null;
+    private int vaultPageLimit = 8;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,6 +57,7 @@ public final class MainActivity extends Activity {
         if ("vi".equals(savedLang)) isVi = true;
         else if ("en".equals(savedLang)) isVi = false;
         else isVi = Locale.getDefault().getLanguage().toLowerCase(Locale.US).startsWith("vi");
+        if (!store.isSetupCompleted()) activeTab = 3;
         renderUi();
     }
 
@@ -64,26 +71,31 @@ public final class MainActivity extends Activity {
         return isVi ? vi : en;
     }
 
+    private int accentColor() {
+        try { return Color.parseColor(store.getAccentHex()); } catch (Throwable ignored) { return Color.parseColor("#EA580C"); }
+    }
+
     private void renderUi() {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.parseColor("#F8FAFC"));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(14), dp(18), dp(14), dp(32));
+        root.setPadding(dp(12), dp(16), dp(12), dp(28));
 
-        // Top Bar
+        // Header
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
-        title.setText("Imou Cloud Studio");
+        title.setText(store.getWorkspaceName());
         title.setTextColor(Color.parseColor("#0F172A"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button btnLang = makeSmallBtn(isVi ? "VI → EN" : "EN → VI", false);
+        btnLang.setPadding(dp(10), dp(4), dp(10), dp(4));
         btnLang.setOnClickListener(v -> {
             isVi = !isVi;
             store.setLang(isVi ? "vi" : "en");
@@ -95,15 +107,15 @@ public final class MainActivity extends Activity {
         int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
         TextView sub = new TextView(this);
         sub.setText(tr(
-            "v1.1.0 · " + cores + " CPU threads · Local-first · Signed by pachipdz (MIT)",
-            "v1.1.0 · " + cores + " luồng CPU · Bảo mật cục bộ · Signed by pachipdz (MIT)"
+            "v1.2.0 · " + cores + " CPU threads · Multi-Brand · Signed by pachipdz (MIT)",
+            "v1.2.0 · " + cores + " luồng CPU · Đa hãng · Signed by pachipdz (MIT)"
         ));
         sub.setTextColor(Color.parseColor("#64748B"));
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        sub.setPadding(0, dp(3), 0, dp(10));
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        sub.setPadding(0, dp(2), 0, dp(10));
         root.addView(sub);
 
-        // Unified Segmented Navigation Bar
+        // 4-Tab Unified Segmented Navigation
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setPadding(dp(3), dp(3), dp(3), dp(3));
@@ -112,13 +124,15 @@ public final class MainActivity extends Activity {
         navBg.setColor(Color.parseColor("#E2E8F0"));
         nav.setBackground(navBg);
         String[] tabNames = new String[]{
-            tr("Setup", "Thiết lập"),
-            tr("Drive Vault", "Kho Drive"),
-            tr("Smart Scan", "Quét LAN")
+            tr("Live", "Trực tiếp"),
+            tr("24h", "Xem lại"),
+            tr("Drive", "Kho Drive"),
+            tr("Setup", "Thiết lập")
         };
         for (int i = 0; i < tabNames.length; i++) {
             final int idx = i;
             Button tb = makeSmallBtn(tabNames[i], activeTab == idx);
+            tb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(36), 1f);
             if (i > 0) tlp.setMargins(dp(3), 0, 0, 0);
             tb.setLayoutParams(tlp);
@@ -134,136 +148,137 @@ public final class MainActivity extends Activity {
         navLp.setMargins(0, 0, 0, dp(12));
         root.addView(nav, navLp);
 
-        if (activeTab == 0) {
-            renderSetupTab(root);
-        } else if (activeTab == 1) {
-            renderDriveVaultTab(root);
-        } else {
-            renderSmartScanTab(root);
-        }
+        if (activeTab == 0) renderLiveTab(root);
+        else if (activeTab == 1) renderPlaybackTab(root);
+        else if (activeTab == 2) renderDriveVaultTab(root);
+        else renderSetupTab(root);
 
         scroll.addView(root);
         setContentView(scroll);
     }
 
-    private void renderSetupTab(LinearLayout root) {
-        // Card 1: Imou OpenAPI
-        LinearLayout imouCard = makeCard();
-        imouCard.addView(makeHeading(tr("1. Imou Cameras (Unlimited)", "1. Camera Imou (Không giới hạn)")));
-        Spinner spRegion = new Spinner(this);
-        spRegion.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-            new String[]{"sg (Asia-Pacific)", "or (Americas)", "fk (Europe)"}));
-        imouCard.addView(spRegion);
-        EditText etAppId = makeInput("Imou OpenAPI AppId (open.imoulife.com)", store.getImouAppId(), false);
-        EditText etAppSec = makeInput("Imou OpenAPI AppSecret", store.getImouAppSecret(), true);
-        imouCard.addView(etAppId);
-        imouCard.addView(etAppSec);
-        TextView tvImou = makeStatus();
-        Button btnImou = makeBtn(tr("Connect & Discover Cameras", "Kết nối & Quét Camera"), true);
-        btnImou.setOnClickListener(v -> {
-            String reg = spRegion.getSelectedItemPosition() == 1 ? "or" : (spRegion.getSelectedItemPosition() == 2 ? "fk" : "sg");
-            String aid = etAppId.getText().toString().trim();
-            String asec = etAppSec.getText().toString().trim();
-            tvImou.setText(tr("Connecting...", "Đang kết nối..."));
-            new Thread(() -> {
-                CloudApiClient.SimpleResult res = CloudApiClient.connectImouOpenApi(reg, aid, asec);
-                if (res.ok) store.saveImou("openapi", reg, "", aid, asec);
-                handler.post(() -> {
-                    tvImou.setText(res.message);
-                    tvImou.setTextColor(res.ok ? Color.parseColor("#16A34A") : Color.parseColor("#DC2626"));
-                });
-            }).start();
-        });
-        imouCard.addView(btnImou);
-        imouCard.addView(tvImou);
-        root.addView(imouCard);
+    private void renderLiveTab(LinearLayout root) {
+        LinearLayout card = makeCard();
+        card.addView(makeHeading(tr("Live Multi-Brand Cameras (RTSP / HLS / go2rtc)", "Xem Trực Tiếp Đa Hãng (RTSP / HLS / go2rtc)")));
 
-        // Card 2: PC Host Pair
-        LinearLayout pcCard = makeCard();
-        pcCard.addView(makeHeading(tr("2. Pair with PC Rust Host (Optional)", "2. Ghép Máy chủ PC Rust (Tùy chọn)")));
-        EditText etPcUrl = makeInput("http://192.168.1.100:18088", store.getPcHostUrl(), false);
-        EditText etPcTok = makeInput("X-Imou-Token", store.getPcHostToken(), true);
-        pcCard.addView(etPcUrl);
-        pcCard.addView(etPcTok);
-        TextView tvPc = makeStatus();
-        Button btnPc = makeBtn(tr("Test & Pair PC Host", "Kiểm tra & Ghép PC"), false);
-        btnPc.setOnClickListener(v -> {
-            String u = etPcUrl.getText().toString().trim();
-            String t = etPcTok.getText().toString().trim();
-            tvPc.setText(tr("Testing...", "Đang kiểm tra..."));
-            new Thread(() -> {
-                CloudApiClient.SimpleResult res = CloudApiClient.testPcHostConnection(u, t);
-                if (res.ok) store.savePcHost(u, t);
-                handler.post(() -> {
-                    tvPc.setText(res.message);
-                    tvPc.setTextColor(res.ok ? Color.parseColor("#16A34A") : Color.parseColor("#DC2626"));
-                });
-            }).start();
-        });
-        pcCard.addView(btnPc);
-        pcCard.addView(tvPc);
-        root.addView(pcCard);
+        VideoView livePlayer = new VideoView(this);
+        livePlayer.setVisibility(View.GONE);
+        livePlayer.setMediaController(new MediaController(this));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(230));
+        plp.setMargins(0, dp(6), 0, dp(10));
+        card.addView(livePlayer, plp);
 
-        // Card 3: Google Drive
-        LinearLayout drvCard = makeCard();
-        drvCard.addView(makeHeading(tr("3. Google Drive Vault", "3. Kho Lưu Trữ Google Drive")));
-        EditText etCid = makeInput("Google OAuth Client ID", store.getDriveClientId(), false);
-        EditText etSec = makeInput("Google OAuth Client Secret", store.getDriveClientSecret(), true);
-        EditText etRt = makeInput("OAuth Refresh Token", store.getDriveRefreshToken(), true);
-        EditText etFld = makeInput(tr("Folder Name", "Tên thư mục Drive"), store.getDriveFolderName(), false);
-        drvCard.addView(etCid);
-        drvCard.addView(etSec);
-        drvCard.addView(etRt);
-        drvCard.addView(etFld);
-        TextView tvDrv = makeStatus();
-        Button btnDrv = makeBtn(tr("Verify & Save Google Drive", "Xác minh & Lưu Google Drive"), true);
-        btnDrv.setOnClickListener(v -> {
-            String cid = etCid.getText().toString().trim();
-            String csec = etSec.getText().toString().trim();
-            String rt = etRt.getText().toString().trim();
-            String fl = etFld.getText().toString().trim();
-            tvDrv.setText(tr("Verifying...", "Đang xác minh..."));
-            new Thread(() -> {
-                CloudApiClient.SimpleResult res = CloudApiClient.testDriveRefreshToken(cid, csec, rt);
-                if (res.ok) store.saveDrive(cid, csec, rt, fl.isEmpty() ? "ImouCloudStudio" : fl);
-                handler.post(() -> {
-                    tvDrv.setText(res.message);
-                    tvDrv.setTextColor(res.ok ? Color.parseColor("#16A34A") : Color.parseColor("#DC2626"));
-                });
-            }).start();
-        });
-        drvCard.addView(btnDrv);
-        drvCard.addView(tvDrv);
-        root.addView(drvCard);
+        TextView tvLiveInfo = makeStatus();
+        card.addView(tvLiveInfo);
 
-        // Card 4: Telegram
-        LinearLayout tgCard = makeCard();
-        tgCard.addView(makeHeading(tr("4. Telegram Bot (Optional)", "4. Bot Telegram (Tùy chọn)")));
-        EditText etTgTok = makeInput("Bot Token", store.getTgBotToken(), true);
-        EditText etTgChat = makeInput("Chat ID", store.getTgChatId(), false);
-        EditText etTgTopic = makeInput(tr("Topic ID (optional)", "Topic ID (tùy chọn)"), store.getTgTopicId(), false);
-        tgCard.addView(etTgTok);
-        tgCard.addView(etTgChat);
-        tgCard.addView(etTgTopic);
-        TextView tvTg = makeStatus();
-        Button btnTg = makeBtn(tr("Save & Send Test Message", "Lưu & Gửi tin thử"), false);
-        btnTg.setOnClickListener(v -> {
-            String tok = etTgTok.getText().toString().trim();
-            String cid = etTgChat.getText().toString().trim();
-            String tid = etTgTopic.getText().toString().trim();
-            tvTg.setText(tr("Sending...", "Đang gửi..."));
-            new Thread(() -> {
-                CloudApiClient.SimpleResult res = CloudApiClient.testTelegramBot(tok, cid, tid, isVi);
-                if (res.ok) store.saveTelegram(tok, cid, tid);
-                handler.post(() -> {
-                    tvTg.setText(res.message);
-                    tvTg.setTextColor(res.ok ? Color.parseColor("#16A34A") : Color.parseColor("#DC2626"));
-                });
-            }).start();
+        try {
+            JSONArray cams = new JSONArray(store.getSavedCamerasJson());
+            if (cams.length() == 0) {
+                tvLiveInfo.setText(tr(
+                    "No cameras added yet. Go to Setup to add Imou, Dahua, Hikvision, EZVIZ, Tapo, Reolink, or scan LAN.",
+                    "Chưa có camera nào. Hãy vào tab Thiết lập để thêm Imou, Dahua, Hikvision, EZVIZ, Tapo hoặc quét LAN."
+                ));
+            } else {
+                for (int i = 0; i < cams.length(); i++) {
+                    JSONObject c = cams.optJSONObject(i);
+                    if (c == null) continue;
+                    String name = c.optString("name", "Camera " + (i + 1));
+                    String brand = c.optString("brand", "RTSP").toUpperCase(Locale.US);
+                    String url = c.optString("url", "");
+                    Button camBtn = makeSmallBtn("▶ " + name + " · [" + brand + "]", false);
+                    camBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                    camBtn.setPadding(dp(12), dp(8), dp(12), dp(8));
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    clp.setMargins(0, dp(6), 0, 0);
+                    camBtn.setLayoutParams(clp);
+                    camBtn.setOnClickListener(v -> {
+                        if (url.isEmpty()) {
+                            Toast.makeText(this, tr("Missing RTSP/HLS URL", "Chưa có đường dẫn RTSP/HLS"), Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        tvLiveInfo.setText(tr("Connecting: ", "Đang kết nối: ") + name);
+                        livePlayer.setVisibility(View.VISIBLE);
+                        livePlayer.setVideoURI(Uri.parse(url));
+                        livePlayer.start();
+                    });
+                    card.addView(camBtn);
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        root.addView(card);
+    }
+
+    private void renderPlaybackTab(LinearLayout root) {
+        LinearLayout card = makeCard();
+        card.addView(makeHeading(tr("24h Interactive Playback Timeline", "Thanh Tua Xem Lại 24 Giờ")));
+
+        VideoView player = new VideoView(this);
+        player.setVisibility(View.GONE);
+        player.setMediaController(new MediaController(this));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+        plp.setMargins(0, dp(4), 0, dp(8));
+        card.addView(player, plp);
+
+        TextView tvClock = makeStatus();
+        tvClock.setText("12:00 · Google Drive");
+        tvClock.setTextColor(Color.parseColor("#0F172A"));
+        tvClock.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(tvClock);
+
+        TimelineBarView tlBar = new TimelineBarView(this);
+        tlBar.setAccentColor(accentColor());
+        boolean[] slots = new boolean[48];
+        if (!cachedDriveFiles.isEmpty()) {
+            for (int i = 0; i < Math.min(48, cachedDriveFiles.size()); i++) slots[i] = true;
+        }
+        tlBar.setCoveredSlots(slots);
+        tlBar.setOnScrubListener(min -> {
+            tvClock.setText(String.format(Locale.US, "%02d:%02d · Google Drive", min / 60, min % 60));
+            if (!cachedDriveFiles.isEmpty()) {
+                int idx = Math.min(cachedDriveFiles.size() - 1, Math.max(0, (min * cachedDriveFiles.size()) / 1440));
+                String url = streamProxy.buildStreamUrl(cachedDriveFiles.get(idx).id);
+                if (!url.isEmpty()) {
+                    player.setVisibility(View.VISIBLE);
+                    player.setVideoURI(Uri.parse(url));
+                    player.start();
+                }
+            }
         });
-        tgCard.addView(btnTg);
-        tgCard.addView(tvTg);
-        root.addView(tgCard);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        tlp.setMargins(0, dp(6), 0, dp(6));
+        card.addView(tlBar, tlp);
+
+        // Unified Transport Row (-30s | -15s | +15s | +30s)
+        LinearLayout tRow = new LinearLayout(this);
+        tRow.setOrientation(LinearLayout.HORIZONTAL);
+        int[] deltas = new int[]{-30, -15, 15, 30};
+        String[] dLbls = new String[]{"-30s", "-15s", "+15s", "+30s"};
+        for (int i = 0; i < deltas.length; i++) {
+            final int d = deltas[i];
+            Button sb = makeSmallBtn(dLbls[i], false);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            if (i > 0) slp.setMargins(dp(4), 0, 0, 0);
+            sb.setLayoutParams(slp);
+            sb.setOnClickListener(v -> {
+                if (player.getVisibility() == View.VISIBLE) {
+                    int target = Math.max(0, player.getCurrentPosition() + d * 1000);
+                    player.seekTo(target);
+                }
+            });
+            tRow.addView(sb);
+        }
+        card.addView(tRow);
+
+        if (cachedDriveFiles.isEmpty()) {
+            Button btnSync = makeBtn(tr("Load Drive Timeline", "Tải danh sách Kho Drive"), true);
+            btnSync.setOnClickListener(v -> {
+                activeTab = 2;
+                renderUi();
+            });
+            card.addView(btnSync);
+        }
+        root.addView(card);
     }
 
     private void renderDriveVaultTab(LinearLayout root) {
@@ -271,7 +286,9 @@ public final class MainActivity extends Activity {
         card.addView(makeHeading(tr("Google Drive Vault & >=80% Cleanup", "Kho Drive & Cảnh báo dọn dẹp >=80%")));
 
         TextView tvQuota = makeStatus();
-        tvQuota.setText(tr("Tap Refresh to load Drive quota & recordings.", "Chạm Làm mới để tải dung lượng & danh sách video."));
+        tvQuota.setText(cachedQuota != null
+            ? String.format(Locale.US, "Drive: %.1f / %.1f GB (%.1f%%)", cachedQuota.usageBytes / 1e9, cachedQuota.limitBytes / 1e9, cachedQuota.usagePercent)
+            : tr("Tap Refresh to load Drive quota & recordings.", "Chạm Làm mới để tải dung lượng & danh sách video."));
         card.addView(tvQuota);
 
         EditText etCleanDate = makeInput(tr("Delete date (YYYY-MM-DD)", "Ngày muốn xóa (YYYY-MM-DD)"), "", false);
@@ -299,6 +316,41 @@ public final class MainActivity extends Activity {
         listBox.setPadding(0, dp(8), 0, 0);
         card.addView(listBox);
 
+        Runnable renderRows = () -> {
+            listBox.removeAllViews();
+            int max = Math.min(vaultPageLimit, cachedDriveFiles.size());
+            for (int i = 0; i < max; i++) {
+                CloudApiClient.DriveFileRow f = cachedDriveFiles.get(i);
+                Button rowBtn = makeSmallBtn(
+                    String.format(Locale.US, "▶ %s (%.1f MB)", f.name, f.sizeBytes / (1024.0 * 1024.0)),
+                    false
+                );
+                rowBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                rowBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.setMargins(0, dp(4), 0, 0);
+                rowBtn.setLayoutParams(rlp);
+                rowBtn.setOnClickListener(rv -> {
+                    String url = streamProxy.buildStreamUrl(f.id);
+                    if (!url.isEmpty()) {
+                        player.setVisibility(View.VISIBLE);
+                        player.setVideoURI(Uri.parse(url));
+                        player.start();
+                    }
+                });
+                listBox.addView(rowBtn);
+            }
+            if (cachedDriveFiles.size() > vaultPageLimit) {
+                Button more = makeSmallBtn(tr("Show more ▾", "Mở rộng thêm ▾"), false);
+                more.setOnClickListener(mv -> {
+                    vaultPageLimit += 20;
+                    renderUi();
+                });
+                listBox.addView(more);
+            }
+        };
+        if (!cachedDriveFiles.isEmpty()) renderRows.run();
+
         btnLoad.setOnClickListener(v -> {
             tvQuota.setText(tr("Loading Drive quota & videos...", "Đang tải dung lượng & danh sách Drive..."));
             new Thread(() -> {
@@ -311,6 +363,9 @@ public final class MainActivity extends Activity {
                 streamProxy.setAccessToken(tok);
                 CloudApiClient.DriveQuotaState q = CloudApiClient.fetchDriveQuota(tok);
                 List<CloudApiClient.DriveFileRow> files = CloudApiClient.listDriveMp4s(tok);
+                cachedQuota = q;
+                cachedDriveFiles = files;
+                vaultPageLimit = 8;
                 handler.post(() -> {
                     double usedGb = q.usageBytes / (1024.0 * 1024.0 * 1024.0);
                     double limGb = q.limitBytes / (1024.0 * 1024.0 * 1024.0);
@@ -319,28 +374,7 @@ public final class MainActivity extends Activity {
                         q.needsCleanup ? tr(" · WARNING >=80% CLEANUP RECOMMENDED!", " · CẢNH BÁO >=80%: NÊN DỌN DẸP!") : "");
                     tvQuota.setText(qText);
                     tvQuota.setTextColor(q.needsCleanup ? Color.parseColor("#DC2626") : Color.parseColor("#0F172A"));
-
-                    listBox.removeAllViews();
-                    for (CloudApiClient.DriveFileRow f : files) {
-                        Button rowBtn = makeSmallBtn(
-                            String.format(Locale.US, "▶ %s (%.1f MB)", f.name, f.sizeBytes / (1024.0 * 1024.0)),
-                            false
-                        );
-                        rowBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-                        rowBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
-                        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                        rlp.setMargins(0, dp(4), 0, 0);
-                        rowBtn.setLayoutParams(rlp);
-                        rowBtn.setOnClickListener(rv -> {
-                            String url = streamProxy.buildStreamUrl(f.id);
-                            if (!url.isEmpty()) {
-                                player.setVisibility(View.VISIBLE);
-                                player.setVideoURI(Uri.parse(url));
-                                player.start();
-                            }
-                        });
-                        listBox.addView(rowBtn);
-                    }
+                    renderRows.run();
                 });
             }).start();
         });
@@ -362,40 +396,175 @@ public final class MainActivity extends Activity {
         root.addView(card);
     }
 
-    private void renderSmartScanTab(LinearLayout root) {
-        LinearLayout card = makeCard();
-        card.addView(makeHeading(tr("Smart LAN Camera Discovery (ONVIF / Imou)", "Quét Camera LAN Thông Minh (ONVIF / Imou)")));
-        TextView tvScan = makeStatus();
-        tvScan.setText(tr("Scans your local Wi-Fi for Imou/Dahua/ONVIF cameras automatically.", "Tự động quét mạng Wi-Fi nội bộ tìm camera Imou/Dahua/ONVIF."));
-        card.addView(tvScan);
+    private void renderSetupTab(LinearLayout root) {
+        // Card 1: Personalization
+        LinearLayout pCard = makeCard();
+        pCard.addView(makeHeading(tr("1. Personalize App", "1. Cá nhân hóa ứng dụng")));
+        EditText etWs = makeInput(tr("Workspace Name", "Tên hệ thống của bạn"), store.getWorkspaceName(), false);
+        Spinner spAccent = new Spinner(this);
+        String[] accLabels = new String[]{"Orange (#EA580C)", "Blue (#2563EB)", "Emerald (#059669)", "Slate (#334155)"};
+        String[] accHexes = new String[]{"#EA580C", "#2563EB", "#059669", "#334155"};
+        spAccent.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, accLabels));
+        pCard.addView(etWs);
+        pCard.addView(spAccent);
+        Button btnSaveP = makeBtn(tr("Apply Name & Color", "Áp dụng tên & màu"), true);
+        btnSaveP.setOnClickListener(v -> {
+            String n = etWs.getText().toString().trim();
+            store.setWorkspaceName(n.isEmpty() ? "Imou Cloud Studio" : n);
+            store.setAccentHex(accHexes[spAccent.getSelectedItemPosition()]);
+            store.markSetupCompleted(true);
+            renderUi();
+        });
+        pCard.addView(btnSaveP);
+        root.addView(pCard);
 
-        LinearLayout resultsBox = new LinearLayout(this);
-        resultsBox.setOrientation(LinearLayout.VERTICAL);
-        Button btnScan = makeBtn(tr("Start Smart LAN Scan", "Bắt đầu Quét LAN"), true);
+        // Card 2: Multi-Brand Camera Add + Smart LAN Scan
+        LinearLayout camCard = makeCard();
+        camCard.addView(makeHeading(tr("2. Add Multi-Brand Camera (Unlimited)", "2. Thêm Camera Đa Hãng (Không giới hạn)")));
+        Spinner spBrand = new Spinner(this);
+        String[] brands = new String[]{"Imou", "Dahua", "Hikvision", "EZVIZ", "TP-Link Tapo", "Reolink", "go2rtc / ONVIF"};
+        spBrand.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, brands));
+        camCard.addView(spBrand);
+        EditText etCamName = makeInput(tr("Camera Name", "Tên Camera"), "", false);
+        EditText etCamUrl = makeInput("rtsp://admin:pass@192.168.1.50:554/cam/realmonitor?channel=1&subtype=0", "", false);
+        camCard.addView(etCamName);
+        camCard.addView(etCamUrl);
+        TextView tvCamSt = makeStatus();
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button btnAddCam = makeSmallBtn(tr("+ Add Camera", "+ Thêm Camera"), true);
+        Button btnScan = makeSmallBtn(tr("Smart LAN Scan", "Quét LAN"), false);
+        btnRow.addView(btnAddCam, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        slp.setMargins(dp(8), 0, 0, 0);
+        btnRow.addView(btnScan, slp);
+        camCard.addView(btnRow);
+        camCard.addView(tvCamSt);
+
+        btnAddCam.setOnClickListener(v -> {
+            String u = etCamUrl.getText().toString().trim();
+            if (u.isEmpty()) {
+                tvCamSt.setText(tr("Enter RTSP or HLS URL first.", "Hãy nhập link RTSP hoặc HLS."));
+                return;
+            }
+            try {
+                JSONArray arr = new JSONArray(store.getSavedCamerasJson());
+                JSONObject obj = new JSONObject();
+                obj.put("name", etCamName.getText().toString().trim().isEmpty() ? ("Camera " + (arr.length() + 1)) : etCamName.getText().toString().trim());
+                obj.put("brand", brands[spBrand.getSelectedItemPosition()]);
+                obj.put("url", u);
+                arr.put(obj);
+                store.setSavedCamerasJson(arr.toString());
+                store.markSetupCompleted(true);
+                tvCamSt.setText(tr("Saved camera (" + arr.length() + " total).", "Đã lưu camera (tổng " + arr.length() + ")."));
+                tvCamSt.setTextColor(Color.parseColor("#16A34A"));
+            } catch (Throwable ignored) {}
+        });
+
         btnScan.setOnClickListener(v -> {
-            tvScan.setText(tr("Scanning UDP 239.255.255.250:3702...", "Đang quét UDP 239.255.255.250:3702..."));
-            resultsBox.removeAllViews();
+            tvCamSt.setText(tr("Scanning LAN ONVIF/Imou...", "Đang quét camera LAN..."));
             new Thread(() -> {
-                List<String> cams = CloudApiClient.discoverLanCamerasOnvif();
+                List<String> found = CloudApiClient.discoverLanCamerasOnvif();
                 handler.post(() -> {
-                    if (cams.isEmpty()) {
-                        tvScan.setText(tr("No ONVIF cameras responded on LAN.", "Không thấy camera ONVIF phản hồi trong LAN."));
+                    if (found.isEmpty()) {
+                        tvCamSt.setText(tr("No ONVIF camera responded on LAN.", "Không tìm thấy camera ONVIF trên LAN."));
                     } else {
-                        tvScan.setText(tr("Discovered " + cams.size() + " camera(s):", "Tìm thấy " + cams.size() + " camera:"));
-                        for (String c : cams) {
-                            TextView item = new TextView(this);
-                            item.setText("• " + c);
-                            item.setTextColor(Color.parseColor("#0F172A"));
-                            item.setPadding(0, dp(4), 0, dp(4));
-                            resultsBox.addView(item);
-                        }
+                        String firstIp = found.get(0).split(" ")[0];
+                        etCamUrl.setText("rtsp://admin:SafetyCode@" + firstIp + ":554/cam/realmonitor?channel=1&subtype=0");
+                        tvCamSt.setText(tr("Found " + found.size() + ": " + found.get(0), "Tìm thấy " + found.size() + ": " + found.get(0)));
+                        tvCamSt.setTextColor(Color.parseColor("#16A34A"));
                     }
                 });
             }).start();
         });
-        card.addView(btnScan);
-        card.addView(resultsBox);
-        root.addView(card);
+        root.addView(camCard);
+
+        // Card 3: Imou OpenAPI & PC Host Pair
+        LinearLayout imouCard = makeCard();
+        imouCard.addView(makeHeading(tr("3. Imou OpenAPI & PC Rust Host", "3. Imou OpenAPI & Máy chủ PC Rust")));
+        EditText etAppId = makeInput("Imou OpenAPI AppId", store.getImouAppId(), false);
+        EditText etAppSec = makeInput("Imou OpenAPI AppSecret", store.getImouAppSecret(), true);
+        EditText etPcUrl = makeInput("PC Host URL (http://192.168.1.100:18088)", store.getPcHostUrl(), false);
+        EditText etPcTok = makeInput("PC Host Token (X-Imou-Token)", store.getPcHostToken(), true);
+        imouCard.addView(etAppId);
+        imouCard.addView(etAppSec);
+        imouCard.addView(etPcUrl);
+        imouCard.addView(etPcTok);
+        TextView tvImou = makeStatus();
+        Button btnSaveApi = makeBtn(tr("Verify OpenAPI / PC Host", "Xác minh OpenAPI / PC Host"), false);
+        btnSaveApi.setOnClickListener(v -> {
+            String aid = etAppId.getText().toString().trim();
+            String asec = etAppSec.getText().toString().trim();
+            String pu = etPcUrl.getText().toString().trim();
+            String pt = etPcTok.getText().toString().trim();
+            tvImou.setText(tr("Connecting...", "Đang kết nối..."));
+            new Thread(() -> {
+                CloudApiClient.SimpleResult res = !pu.isEmpty()
+                    ? CloudApiClient.testPcHostConnection(pu, pt)
+                    : CloudApiClient.connectImouOpenApi("sg", aid, asec);
+                if (res.ok) {
+                    if (!pu.isEmpty()) store.savePcHost(pu, pt);
+                    else store.saveImou("openapi", "sg", "", aid, asec);
+                    store.markSetupCompleted(true);
+                }
+                handler.post(() -> {
+                    tvImou.setText(res.message);
+                    tvImou.setTextColor(res.ok ? Color.parseColor("#16A34A") : Color.parseColor("#DC2626"));
+                });
+            }).start();
+        });
+        imouCard.addView(btnSaveApi);
+        imouCard.addView(tvImou);
+        root.addView(imouCard);
+
+        // Card 4: Google Drive & Telegram
+        LinearLayout drvCard = makeCard();
+        drvCard.addView(makeHeading(tr("4. Google Drive & Telegram Bot", "4. Google Drive & Bot Telegram")));
+        EditText etCid = makeInput("Google OAuth Client ID", store.getDriveClientId(), false);
+        EditText etSec = makeInput("Google OAuth Client Secret", store.getDriveClientSecret(), true);
+        EditText etRt = makeInput("Google OAuth Refresh Token", store.getDriveRefreshToken(), true);
+        EditText etTgTok = makeInput("Telegram Bot Token (optional)", store.getTgBotToken(), true);
+        EditText etTgChat = makeInput("Telegram Chat ID (optional)", store.getTgChatId(), false);
+        drvCard.addView(etCid);
+        drvCard.addView(etSec);
+        drvCard.addView(etRt);
+        drvCard.addView(etTgTok);
+        drvCard.addView(etTgChat);
+        TextView tvDrv = makeStatus();
+        Button btnSaveCloud = makeBtn(tr("Verify Drive & Test Telegram", "Xác minh Drive & Gửi thử Telegram"), true);
+        btnSaveCloud.setOnClickListener(v -> {
+            String cid = etCid.getText().toString().trim();
+            String csec = etSec.getText().toString().trim();
+            String rt = etRt.getText().toString().trim();
+            String ttok = etTgTok.getText().toString().trim();
+            String tcid = etTgChat.getText().toString().trim();
+            tvDrv.setText(tr("Verifying...", "Đang xác minh..."));
+            new Thread(() -> {
+                StringBuilder msg = new StringBuilder();
+                boolean anyOk = false;
+                if (!cid.isEmpty() && !rt.isEmpty()) {
+                    CloudApiClient.SimpleResult dr = CloudApiClient.testDriveRefreshToken(cid, csec, rt);
+                    if (dr.ok) { store.saveDrive(cid, csec, rt, store.getDriveFolderName()); anyOk = true; }
+                    msg.append("Drive: ").append(dr.message);
+                }
+                if (!ttok.isEmpty() && !tcid.isEmpty()) {
+                    CloudApiClient.SimpleResult trRes = CloudApiClient.testTelegramBot(ttok, tcid, "", isVi);
+                    if (trRes.ok) { store.saveTelegram(ttok, tcid, ""); anyOk = true; }
+                    if (msg.length() > 0) msg.append("\n");
+                    msg.append("Telegram: ").append(trRes.message);
+                }
+                if (anyOk) store.markSetupCompleted(true);
+                final String outMsg = msg.length() > 0 ? msg.toString() : tr("Enter Drive or Telegram credentials.", "Nhập thông tin Drive hoặc Telegram.");
+                final boolean okFlag = anyOk;
+                handler.post(() -> {
+                    tvDrv.setText(outMsg);
+                    tvDrv.setTextColor(okFlag ? Color.parseColor("#16A34A") : Color.parseColor("#DC2626"));
+                });
+            }).start();
+        });
+        drvCard.addView(btnSaveCloud);
+        drvCard.addView(tvDrv);
+        root.addView(drvCard);
     }
 
     private LinearLayout makeCard() {
@@ -447,7 +616,7 @@ public final class MainActivity extends Activity {
         b.setTextColor(primary ? Color.WHITE : Color.parseColor("#0F172A"));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(10));
-        bg.setColor(primary ? Color.parseColor("#EA580C") : Color.parseColor("#F1F5F9"));
+        bg.setColor(primary ? accentColor() : Color.parseColor("#F1F5F9"));
         b.setBackground(bg);
         return b;
     }
