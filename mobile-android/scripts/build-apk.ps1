@@ -36,14 +36,16 @@ Write-Host "[4/5] Aligning APK..."
 & "$BuildTools\zipalign.exe" -f 4 $unalignedApk $alignedApk
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 
-Write-Host "[5/5] Signing APK (pachipdz public signing key)..."
-$keystore = Join-Path $BuildDir "pachipdz_public.keystore"
-$prevEap = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-& "$JavaHome\bin\keytool.exe" -genkeypair -keystore $keystore -alias pachipdz -keyalg RSA -keysize 2048 -validity 10000 -storepass "pachipdz2026" -keypass "pachipdz2026" -dname "CN=pachipdz, OU=Imou Cloud Studio, O=pachipdz, C=VN" 2>&1 | Out-Null
-$ktCode = $LASTEXITCODE
-$ErrorActionPreference = $prevEap
-if ($ktCode -ne 0) { throw "keytool failed ($ktCode)" }
+Write-Host "[5/5] Signing APK (pachipdz persistent signing key)..."
+$keystore = Join-Path $env:USERPROFILE ".imou_cloud_studio_pachipdz.keystore"
+if (-not (Test-Path $keystore)) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & "$JavaHome\bin\keytool.exe" -genkeypair -keystore $keystore -alias pachipdz -keyalg RSA -keysize 2048 -validity 10000 -storepass "pachipdz2026" -keypass "pachipdz2026" -dname "CN=pachipdz, OU=Imou Cloud Studio, O=pachipdz, C=VN" 2>&1 | Out-Null
+    $ktCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($ktCode -ne 0) { throw "keytool failed ($ktCode)" }
+}
 & "$BuildTools\apksigner.bat" sign --ks $keystore --ks-key-alias pachipdz --ks-pass pass:pachipdz2026 --key-pass pass:pachipdz2026 --out $finalApk $alignedApk
 if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }
 Remove-Item -Force -ErrorAction SilentlyContinue "$finalApk.idsig"
