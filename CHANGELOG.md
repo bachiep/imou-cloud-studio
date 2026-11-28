@@ -2,6 +2,11 @@
 
 All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**) are documented in this file.
 
+## [4.1.0] - 2026-11-29
+### Complete Zero-Friction UI/UX Redesign (PC + Android)
+- **PC Studio Redesign**: Replaced the cluttered setup wall with a sleek **Left Icon Sidebar**, default **Live Camera Wall** (1/2x2/3x3/4x4), **1-Click Dark/Light Mode**, floating `+ Add Camera` modal with 1-tap Wi-Fi Scan, 1-click Google Drive card, circular accent color swatches, and collapsed Advanced settings.
+- **Android Material 3 Redesign**: Opens directly to **Live** with a fixed **Bottom Navigation Bar** (`Live · 24h · Drive · Settings`), top `+ Add` quick modal, rounded pill inputs & elevated cards, dark cinema video stage, and 1-tap PC Host pairing.
+
 ## [4.0.0] - 2026-11-29
 ### Native Imou SDK Integration & Source-Available License
 - **Bundled Native Imou ARM64 SDK (Android)**: Integrated native `libCommonSDK.so`, `libnetsdk.so`, `libhwdec.so`, `libCommonLog.so`, `libc++_shared.so` and JNI bindings (`com.iotcom.commonsdk.*`, `com.lc.common.*`) with `ImouNativeSdkHelper` runtime verification and 4KB page-aligned APK packaging (`ImouCloudStudio-Public.apk`, ~25 MB).

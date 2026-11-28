@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,245 +7,255 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="dot"></span>
-      <strong id="brandTitle">Imou Cloud Studio</strong>
-      <span class="badge">v4.0 · Native Imou + Pro NVR · by pachipdz</span>
-    </div>
-    <nav class="nav-tabs" id="mainNav">
-      <button class="tab-btn active" data-tab="wizard" data-i18n="nav_setup">Setup</button>
-      <button class="tab-btn" data-tab="cameras" data-i18n="nav_cameras">Cameras</button>
-      <button class="tab-btn" data-tab="vault" data-i18n="nav_vault">Drive Vault</button>
-      <button class="tab-btn" data-tab="pair" data-i18n="nav_pair">Mobile Pair</button>
-    </nav>
-    <div class="lang-switch">
-      <button id="btnLangEn" class="lang-btn">EN</button>
-      <button id="btnLangVi" class="lang-btn">VI</button>
-    </div>
-  </header>
-
-  <main class="container">
-    <!-- TAB 1: Guided Setup Wizard -->
-    <section id="tab-wizard" class="tab-panel active">
-      <div class="card">
-        <h2 data-i18n="wiz_title">Welcome to Imou Cloud Studio</h2>
-        <p class="muted" data-i18n="wiz_sub">Connect your own Imou cameras, Google Drive, and optional Telegram Bot. All credentials stay 100% local on your computer.</p>
-
-        <!-- Step 1: Cameras (Smart LAN / Multi-Brand RTSP / Imou OpenAPI) -->
-        <div class="section-block">
-          <div class="section-head">
-            <h3 data-i18n="step1_title">1. Connect Cameras (Imou / Multi-Brand)</h3>
-            <div class="seg-track" id="imouModeTabs">
-              <button class="seg-btn active" data-mode="rtsp" data-i18n="mode_rtsp">Smart LAN / RTSP</button>
-              <button class="seg-btn" data-mode="openapi" data-i18n="mode_openapi">Imou OpenAPI</button>
-            </div>
-          </div>
-
-          <div class="form-row">
-            <label data-i18n="region_lbl">Region</label>
-            <select id="imouRegion">
-              <option value="sg">Asia-Pacific (Singapore · openapi-sg)</option>
-              <option value="or">Americas (US · openapi-or)</option>
-              <option value="fk">Europe (Frankfurt · openapi-fk)</option>
-            </select>
-          </div>
-
-          <div id="imouForm-openapi" class="imou-mode-form hidden">
-            <div class="grid-2">
-              <input id="openAppId" type="text" placeholder="Imou OpenAPI AppId (open.imoulife.com)" />
-              <input id="openAppSecret" type="password" placeholder="Imou OpenAPI AppSecret" />
-            </div>
-            <button id="btnImouOpenApi" class="btn primary" data-i18n="btn_connect_openapi">Connect & Discover Cameras</button>
-          </div>
-
-          <div id="imouForm-rtsp" class="imou-mode-form">
-            <div class="grid-3">
-              <select id="rtspBrand">
-                <option value="imou">Imou (rtsp://admin:SafetyCode@IP:554/cam/realmonitor?channel=1&amp;subtype=0)</option>
-                <option value="dahua">Dahua (rtsp://admin:pass@IP:554/cam/realmonitor?channel=1&amp;subtype=0)</option>
-                <option value="hikvision">Hikvision (rtsp://admin:pass@IP:554/Streaming/Channels/101)</option>
-                <option value="ezviz">EZVIZ (rtsp://admin:VerifyCode@IP:554/h264_stream)</option>
-                <option value="tapo">TP-Link Tapo (rtsp://user:pass@IP:554/stream1)</option>
-                <option value="reolink">Reolink (rtsp://admin:pass@IP:554/h264Preview_01_main)</option>
-                <option value="onvif">Other ONVIF / Generic RTSP</option>
-              </select>
-              <input id="rtspName" type="text" data-i18n-placeholder="ph_cam_name" placeholder="Camera Name (e.g. Front Gate)" />
-              <input id="rtspSerial" type="text" placeholder="Serial / Device ID (optional)" />
-            </div>
-            <div class="grid-3">
-              <input id="rtspUrl" type="text" placeholder="Main RTSP (HD): rtsp://admin:SafetyCode@192.168.1.50:554/cam/realmonitor?channel=1&subtype=0" />
-              <input id="rtspSubUrl" type="text" placeholder="Sub RTSP (SD for Grid, optional)" />
-              <input id="rtspSafety" type="password" placeholder="Safety Code / Password (optional)" />
-            </div>
-            <div class="form-row">
-              <button id="btnAddRtsp" class="btn primary" data-i18n="btn_add_cam">Test & Add Camera</button>
-              <button id="btnSmartScanLan" class="btn" data-i18n="btn_smart_scan">Smart Scan LAN Cameras</button>
-            </div>
-            <div id="discoveredLanList" class="vault-list"></div>
-          </div>
-          <div id="imouStatus" class="status-msg"></div>
-        </div>
-
-        <!-- Step 2: Google Drive (1-Click Sign-In — No Client ID required) -->
-        <div class="section-block">
-          <div class="section-head">
-            <h3 data-i18n="step2_title">2. Connect Your Google Drive</h3>
-            <span id="runtimeBadge" class="badge">Runtime: checking...</span>
-          </div>
-          <div class="grid-2">
-            <input id="drvFolder" type="text" value="ImouCloudStudio" data-i18n-placeholder="ph_folder" placeholder="Drive Folder Name" />
-            <button id="btnDriveOAuth" class="btn primary" data-i18n="btn_drive_signin">Sign In with Google (1-Click)</button>
-          </div>
-          <details class="rclone-box" style="margin-top:8px">
-            <summary>Advanced: Custom Google Cloud OAuth Client ID / rclone.conf</summary>
-            <div class="grid-2" style="margin-top:8px">
-              <input id="drvClientId" type="text" placeholder="Optional: Google OAuth Client ID (Desktop App)" />
-              <input id="drvClientSecret" type="password" placeholder="Optional: Google OAuth Client Secret" />
-            </div>
-            <textarea id="rcloneSnippet" rows="3" placeholder="[gdrive]&#10;client_id = ...&#10;token = {&quot;refresh_token&quot;:&quot;...&quot;}"></textarea>
-            <button id="btnImportRclone" class="btn" data-i18n="btn_import_rclone">Import rclone.conf</button>
-          </details>
-          <div id="driveStatus" class="status-msg"></div>
-        </div>
-
-        <!-- Step 3: Telegram Bot -->
-        <div class="section-block">
-          <h3 data-i18n="step3_title">3. Telegram Bot Alerts (Optional)</h3>
-          <div class="grid-3">
-            <input id="tgToken" type="password" placeholder="Bot Token (123456:ABC...)" />
-            <input id="tgChatId" type="text" placeholder="Chat ID (e.g. -1001234567890)" />
-            <input id="tgTopicId" type="text" placeholder="Topic ID (optional)" />
-          </div>
-          <button id="btnTestTelegram" class="btn primary" data-i18n="btn_test_tg">Save & Send Test Message</button>
-          <div id="tgStatus" class="status-msg"></div>
-        </div>
-
-        <!-- Step 4: Device-Aware Download Concurrency (Unlimited Cameras) -->
-        <div class="section-block">
-          <h3 data-i18n="step4_title">4. Download Threads & Device Profile (Unlimited Cameras)</h3>
-          <p id="deviceRecHint" class="muted"></p>
-          <div class="grid-3">
-            <select id="dlMode">
-              <option value="auto" data-i18n="dl_auto">Auto (Based on Device Hardware)</option>
-              <option value="custom" data-i18n="dl_custom">Custom</option>
-            </select>
-            <input id="dlPerCam" type="number" min="1" max="8" value="2" placeholder="Streams / Camera (1..8)" />
-            <input id="dlMaxTotal" type="number" min="1" max="64" value="8" placeholder="Max Total Streams (1..64)" />
-          </div>
-          <button id="btnSaveDlProfile" class="btn primary" data-i18n="btn_save_dl">Save Thread Profile</button>
-          <div id="dlStatus" class="status-msg"></div>
-        </div>
-        <!-- Step 5: Personalization -->
-        <div class="section-block">
-          <h3 data-i18n="step5_title">5. Personalize Your Workspace</h3>
-          <div class="grid-3">
-            <input id="wsNameInput" type="text" placeholder="Workspace Name (e.g. My Home CCTV)" />
-            <select id="wsAccentInput">
-              <option value="#ea580c">Sunset Orange</option>
-              <option value="#2563eb">Ocean Blue</option>
-              <option value="#059669">Emerald Green</option>
-              <option value="#334155">Slate Dark</option>
-            </select>
-            <button id="btnSavePersonalize" class="btn primary" data-i18n="btn_save_personalize">Apply Theme & Name</button>
-          </div>
-          <div id="personalizeStatus" class="status-msg"></div>
-        </div>
+  <!-- Clean Left Sidebar -->
+  <aside class="sidebar">
+    <div class="brand-box">
+      <div class="brand-logo">I</div>
+      <div class="brand-text">
+        <strong id="brandTitle">Imou Cloud Studio</strong>
+        <span>v4.1 · pachipdz</span>
       </div>
-    </section>
+    </div>
 
-    <!-- TAB 2: Cameras -->
-    <section id="tab-cameras" class="tab-panel">
-      <div class="card">
-        <div class="section-head">
-          <h2 data-i18n="cams_title">Connected Cameras</h2>
-          <div class="form-row" style="margin:0">
-            <div class="seg-track" id="gridLayoutTabs">
-              <button class="seg-btn" data-cols="1">1</button>
-              <button class="seg-btn active" data-cols="2">2</button>
-              <button class="seg-btn" data-cols="3">3</button>
-              <button class="seg-btn" data-cols="4">4</button>
-            </div>
-            <button id="btnToggleArchiver" class="btn primary" data-i18n="btn_start_archiver">Start 24/7 Archiver</button>
-            <button id="btnGoAddCam" class="btn" data-i18n="btn_add_more">+ Add Camera</button>
-          </div>
+    <nav class="nav-list">
+      <button class="nav-item active" data-tab="cameras">
+        <svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><polygon points="22 8 16 12 22 16 22 8"/></svg>
+        <span data-i18n="nav_live">Trực tiếp</span>
+      </button>
+      <button class="nav-item" data-tab="vault">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span data-i18n="nav_playback">Xem lại &amp; Drive</span>
+      </button>
+      <button class="nav-item" data-tab="pair">
+        <svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        <span data-i18n="nav_pair">Điện thoại</span>
+      </button>
+      <button class="nav-item" data-tab="settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span data-i18n="nav_settings">Cài đặt</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="pill-row">
+        <button id="btnLangVi" class="chip-btn active">VI</button>
+        <button id="btnLangEn" class="chip-btn">EN</button>
+        <button id="btnTheme" class="chip-btn" title="Dark / Light">🌙</button>
+      </div>
+      <div id="runtimeBadge" class="rt-dot-line">Đang kiểm tra lõi...</div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="main-wrap">
+    <header class="page-head">
+      <h1 id="pageTitle">Xem Trực Tiếp</h1>
+      <div class="head-actions" id="liveHeadActions">
+        <div class="seg-track" id="gridLayoutTabs">
+          <button class="seg-btn" data-cols="1">1</button>
+          <button class="seg-btn active" data-cols="2">2x2</button>
+          <button class="seg-btn" data-cols="3">3x3</button>
+          <button class="seg-btn" data-cols="4">4x4</button>
         </div>
-        <div id="archiverStatus" class="status-msg muted" style="margin-bottom:6px"></div>
-        <div id="queueEventStrip" class="pair-box" style="margin-bottom:10px;padding:8px 12px;font-size:12.5px">
-          <strong>Queue &amp; Watchdog:</strong> <span id="queueStatsText" class="muted">Idle</span>
-          <div id="liveEventLine" class="muted" style="margin-top:2px">SSE: connecting...</div>
+        <button id="btnToggleArchiver" class="btn sm">● Ghi 24/7</button>
+        <button id="btnOpenAddCam" class="btn primary sm">+ Thêm Camera</button>
+      </div>
+    </header>
+
+    <div class="page-scroll">
+      <!-- TAB 1: LIVE WALL (Default!) -->
+      <section id="tab-cameras" class="tab-panel active">
+        <div id="archiverBar" class="muted" style="margin-bottom:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <span id="archiverStatus">Sẵn sàng</span>
+          <span id="queueStatsText"></span>
         </div>
         <div id="cameraGrid" class="cam-grid"></div>
-      </div>
-    </section>
+      </section>
 
-    <!-- TAB 3: Drive Vault -->
-    <section id="tab-vault" class="tab-panel">
-      <div class="card">
-        <div class="section-head">
-          <h2 data-i18n="vault_title">Google Drive Video Vault</h2>
-          <button id="btnRefreshVault" class="btn primary" data-i18n="btn_refresh">Refresh</button>
-        </div>
-        <div id="quotaBanner" class="pair-box hidden" style="margin-bottom:12px;">
-          <div id="quotaSummary"></div>
-          <div class="grid-3">
-            <input id="cleanDateYmd" type="date" />
-            <input id="cleanOlderDays" type="number" min="1" max="3650" placeholder="Or older than N days (e.g. 60)" />
-            <button id="btnCleanupDrive" class="btn primary" data-i18n="btn_cleanup">Clean Up Drive Now</button>
-          </div>
-          <div id="cleanupStatus" class="status-msg"></div>
-        </div>
-        <div class="pair-box" style="margin-bottom:12px;">
-          <div class="grid-3">
-            <select id="tlCamSelect"><option value="all">All Cameras</option></select>
-            <input id="tlDateInput" type="date" />
-            <button id="btnLoadTimeline" class="btn primary">Load 24h Timeline</button>
-          </div>
-          <div id="tlSlotsBar" style="display:grid;grid-template-columns:repeat(48,1fr);gap:2px;height:14px;margin-top:8px"></div>
-          <div id="tlSummary" class="muted" style="font-size:12px;margin-top:4px"></div>
-        </div>
-        <video id="vaultPlayer" class="video-player hidden" controls playsinline></video>
-        <div id="vaultTransport" class="seg-track hidden" style="margin-bottom:10px;width:100%;justify-content:space-between;">
-          <button class="seg-btn" id="btnSeekM30">-30s</button>
-          <button class="seg-btn" id="btnSeekM15">-15s</button>
-          <button class="seg-btn" id="btnSeekP15">+15s</button>
-          <button class="seg-btn" id="btnSeekP30">+30s</button>
-          <button class="seg-btn" id="btnPlaySpeed">1.0x</button>
-        </div>
-        <div id="vaultList" class="vault-list"></div>
-      </div>
-    </section>
-
-    <!-- TAB 4: Pair Mobile App -->
-    <section id="tab-pair" class="tab-panel">
-      <div class="card">
-        <h2 data-i18n="pair_title">Pair Android Mobile App</h2>
-        <p class="muted" data-i18n="pair_sub">Enter this LAN address and security token in the Imou Cloud Studio Android app (or use Android standalone with your own Imou & Google Drive login).</p>
-        <div class="pair-box">
-          <div><strong data-i18n="pair_port">PC LAN Address:</strong> <code id="pairLanUrl">—</code></div>
-          <div><strong data-i18n="pair_token">Auth Token (X-Imou-Token):</strong> <code id="pairToken">—</code></div>
-          <div style="margin-top:8px">
-            <strong>1-Tap Android Pair Payload (JSON):</strong>
-            <div style="display:flex;gap:8px;margin-top:4px">
-              <input id="pairPayloadBox" type="text" readonly style="flex:1;font-family:monospace;font-size:12px" />
-              <button id="btnCopyPairPayload" class="btn">Copy</button>
+      <!-- TAB 2: PLAYBACK & DRIVE VAULT -->
+      <section id="tab-vault" class="tab-panel">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <select id="tlCamSelect" style="width:auto;min-width:160px"><option value="all">Tất cả Camera</option></select>
+              <input id="tlDateInput" type="date" style="width:auto" />
+              <button id="btnLoadTimeline" class="btn primary sm">Xem 24h</button>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <span id="quotaSummary" class="badge">Drive: —</span>
+              <button id="btnRefreshVault" class="btn sm">Làm mới</button>
             </div>
           </div>
-          <label class="checkbox-row">
-            <input id="chkLanBind" type="checkbox" />
-            <span data-i18n="pair_lan_toggle">Allow LAN connections from phones on same Wi-Fi (0.0.0.0 — restart app to apply)</span>
-          </label>
-          <button id="btnSaveLan" class="btn primary" data-i18n="btn_save_lan">Save Network Setting</button>
-          <div id="lanStatus" class="status-msg"></div>
-        </div>
-        <footer class="footer-sign">
-          Imou Cloud Studio v4.0 · Native Imou SDK + Pro NVR · Signed by <strong>pachipdz</strong>
-        </footer>
-      </div>
-    </section>
-  </main>
 
-  <script src="./i18n.js"></script>
+          <video id="vaultPlayer" class="video-cinema hidden" controls playsinline></video>
+          <div id="vaultTransport" class="seg-track hidden" style="margin-bottom:10px">
+            <button class="seg-btn" id="btnSeekM30">-30s</button>
+            <button class="seg-btn" id="btnSeekM15">-15s</button>
+            <button class="seg-btn" id="btnSeekP15">+15s</button>
+            <button class="seg-btn" id="btnSeekP30">+30s</button>
+            <button class="seg-btn" id="btnPlaySpeed">1.0x</button>
+          </div>
+
+          <div id="tlSlotsBar" class="tl-bar"></div>
+          <div id="tlSummary" class="muted" style="margin-bottom:8px"></div>
+
+          <details class="adv-box" style="margin-top:8px;margin-bottom:10px">
+            <summary>Dọn dẹp dung lượng Google Drive (&gt;= 80%)</summary>
+            <div class="grid-3" style="margin-top:10px">
+              <input id="cleanDateYmd" type="date" />
+              <input id="cleanOlderDays" type="number" min="1" max="3650" placeholder="Hoặc cũ hơn N ngày" />
+              <button id="btnCleanupDrive" class="btn danger">Xóa vĩnh viễn</button>
+            </div>
+            <div id="cleanupStatus" class="status-msg"></div>
+          </details>
+
+          <div id="vaultList" class="vault-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: PAIR ANDROID PHONE (1-Tap) -->
+      <section id="tab-pair" class="tab-panel">
+        <div class="card" style="max-width:600px;margin:0 auto">
+          <h2 class="card-title">Kết nối điện thoại Android (1 chạm)</h2>
+          <p class="muted" style="margin-bottom:16px">Mở app <strong>Imou Cloud Studio</strong> trên điện thoại → Cài đặt → dán mã bên dưới là tự động đồng bộ toàn bộ camera &amp; lịch sử 24h.</p>
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;gap:8px">
+              <input id="pairPayloadBox" type="text" readonly style="font-family:monospace;font-size:12px" />
+              <button id="btnCopyPairPayload" class="btn primary">Sao chép</button>
+            </div>
+            <div class="muted">Địa chỉ LAN: <strong id="pairLanUrl">—</strong></div>
+            <label class="checkbox-row">
+              <input id="chkLanBind" type="checkbox" />
+              <span>Cho phép điện thoại trong cùng Wi-Fi kết nối tới máy tính (khởi động lại app để áp dụng)</span>
+            </label>
+            <div>
+              <button id="btnSaveLan" class="btn sm">Lưu cài đặt mạng</button>
+            </div>
+            <div id="lanStatus" class="status-msg"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: CLEAN SETTINGS (Minimal, Zero Clutter) -->
+      <section id="tab-settings" class="tab-panel">
+        <div style="max-width:680px;margin:0 auto">
+          <!-- 1-Click Google Drive -->
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+              <div>
+                <h2 class="card-title">Google Drive</h2>
+                <p class="muted">Lưu trữ video 24/7 tự động lên tài khoản Google Drive của bạn.</p>
+              </div>
+              <span id="driveConnBadge" class="badge">Chưa kết nối</span>
+            </div>
+            <div class="grid-2" style="align-items:center">
+              <input id="drvFolder" type="text" value="ImouCloudStudio" placeholder="Tên thư mục Drive" />
+              <button id="btnDriveOAuth" class="btn primary">Đăng nhập Google (1 chạm)</button>
+            </div>
+            <div id="driveStatus" class="status-msg"></div>
+            <details class="adv-box">
+              <summary>Nâng cao (Client ID riêng hoặc dán rclone.conf)</summary>
+              <div class="grid-2" style="margin-top:10px">
+                <input id="drvClientId" type="text" placeholder="Google OAuth Client ID (tùy chọn)" />
+                <input id="drvClientSecret" type="password" placeholder="Google OAuth Client Secret (tùy chọn)" />
+              </div>
+              <textarea id="rcloneSnippet" rows="2" style="margin-top:8px" placeholder="[gdrive] ..."></textarea>
+              <button id="btnImportRclone" class="btn sm" style="margin-top:8px">Nhập rclone.conf</button>
+            </details>
+          </div>
+
+          <!-- Personalization -->
+          <div class="card">
+            <h2 class="card-title" style="margin-bottom:12px">Cá nhân hóa giao diện</h2>
+            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+              <input id="wsNameInput" type="text" placeholder="Tên hệ thống (VD: Camera Nhà Tôi)" style="flex:1;min-width:200px" />
+              <div class="swatches" id="accentSwatches">
+                <button class="swatch active" data-color="#ea580c" style="background:#ea580c" title="Cam"></button>
+                <button class="swatch" data-color="#2563eb" style="background:#2563eb" title="Xanh dương"></button>
+                <button class="swatch" data-color="#059669" style="background:#059669" title="Xanh ngọc"></button>
+                <button class="swatch" data-color="#334155" style="background:#334155" title="Xám đậm"></button>
+              </div>
+              <button id="btnSavePersonalize" class="btn primary sm">Lưu</button>
+            </div>
+            <div id="personalizeStatus" class="status-msg"></div>
+          </div>
+
+          <!-- Advanced (Collapsed by default!) -->
+          <details class="adv-box" style="background:var(--surface)">
+            <summary>Cài đặt nâng cao (Telegram, Imou OpenAPI, Luồng tải)</summary>
+            <div style="display:flex;flex-direction:column;gap:14px;margin-top:14px">
+              <div>
+                <strong style="font-size:13px">Bot Telegram (Cảnh báo đầy Drive / Mất mạng)</strong>
+                <div class="grid-3" style="margin-top:6px">
+                  <input id="tgToken" type="password" placeholder="Bot Token" />
+                  <input id="tgChatId" type="text" placeholder="Chat ID" />
+                  <input id="tgTopicId" type="text" placeholder="Topic ID (tùy chọn)" />
+                </div>
+                <button id="btnTestTelegram" class="btn sm" style="margin-top:8px">Lưu &amp; Gửi thử Telegram</button>
+                <div id="tgStatus" class="status-msg"></div>
+              </div>
+              <div style="border-top:1px solid var(--border);padding-top:12px">
+                <strong style="font-size:13px">Imou OpenAPI (open.imoulife.com)</strong>
+                <div class="grid-3" style="margin-top:6px">
+                  <select id="imouRegion">
+                    <option value="sg">Châu Á (SG)</option>
+                    <option value="or">Châu Mỹ (US)</option>
+                    <option value="fk">Châu Âu (EU)</option>
+                  </select>
+                  <input id="openAppId" type="text" placeholder="AppId" />
+                  <input id="openAppSecret" type="password" placeholder="AppSecret" />
+                </div>
+                <button id="btnImouOpenApi" class="btn sm" style="margin-top:8px">Kết nối OpenAPI</button>
+                <div id="openApiStatus" class="status-msg"></div>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- 1-Tap Add Camera Modal -->
+  <div id="addCamModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Thêm Camera mới</h3>
+        <button id="btnCloseAddCam" class="btn sm">✕</button>
+      </div>
+
+      <button id="btnSmartScanLan" class="btn primary" style="width:100%;margin-bottom:10px">🔍 Quét tìm Camera trong Wi-Fi (1 chạm)</button>
+      <div id="discoveredLanList" class="vault-list" style="margin-top:0;margin-bottom:12px"></div>
+
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <div class="grid-2">
+          <input id="rtspName" type="text" placeholder="Tên Camera (VD: Cổng trước)" />
+          <select id="rtspBrand">
+            <option value="imou">Imou</option>
+            <option value="dahua">Dahua</option>
+            <option value="hikvision">Hikvision</option>
+            <option value="ezviz">EZVIZ</option>
+            <option value="tapo">TP-Link Tapo</option>
+            <option value="reolink">Reolink</option>
+            <option value="onvif">ONVIF / Khác</option>
+          </select>
+        </div>
+        <input id="rtspUrl" type="text" placeholder="rtsp://admin:MaAnToan@192.168.1.50:554/cam/realmonitor?channel=1&subtype=0" />
+        <details class="adv-box" style="margin-top:0">
+          <summary>Tùy chọn thêm (Serial / Luồng SD phụ)</summary>
+          <div class="grid-2" style="margin-top:8px">
+            <input id="rtspSerial" type="text" placeholder="Mã Serial (tùy chọn)" />
+            <input id="rtspSubUrl" type="text" placeholder="Link Sub RTSP SD (tùy chọn)" />
+          </div>
+        </details>
+        <div id="imouStatus" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+          <button id="btnCancelAddCam" class="btn">Hủy</button>
+          <button id="btnAddRtsp" class="btn primary">Thêm Camera</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="./app.js"></script>
 </body>
 </html>

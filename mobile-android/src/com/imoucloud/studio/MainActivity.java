@@ -16,13 +16,11 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.MediaController;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
@@ -36,33 +34,33 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Public International Android Edition of Imou Cloud Studio v1.2.0 (Bilingual EN / VI).
- * Zero hardcoded personal credentials — 100% open-source MIT, multi-brand (Imou, Dahua,
- * Hikvision, EZVIZ, Tapo, Reolink, ONVIF/RTSP, go2rtc/MediaMTX).
- * 4 Pro Tabs: Live Grid | 24h Timeline Playback | Drive Vault (>=80% Cleanup) | Setup & Personalization.
- * Signed by pachipdz (MIT License).
+ * Imou Cloud Studio v4.1.0 — Clean Material Design 3 Mobile UI (Bilingual VI / EN).
+ * Minimal clicks, fixed bottom navigation bar, cinema dark player, 1-tap Add Camera modal,
+ * 1-tap PC Host pairing, Visual Calendar 24h playback, and bundled Native Imou ARM64 SDK.
  */
 public final class MainActivity extends Activity {
     private SetupStore store;
     private DriveStreamProxy streamProxy;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean isVi;
-    private int activeTab = 0; // 0=Live, 1=Playback, 2=Drive Vault, 3=Setup
+    private int activeTab = 0; // 0=Live, 1=24h, 2=Drive, 3=Settings
     private List<CloudApiClient.DriveFileRow> cachedDriveFiles = new ArrayList<>();
     private CloudApiClient.DriveQuotaState cachedQuota = null;
     private HostV1Client.TimelineDay cachedHostTimeline = null;
-    private int vaultPageLimit = 8;
+    private int vaultPageLimit = 10;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         store = new SetupStore(this);
         streamProxy = new DriveStreamProxy();
+        ImouNativeSdkHelper.ensureLoaded();
         String savedLang = store.getLang();
         if ("vi".equals(savedLang)) isVi = true;
         else if ("en".equals(savedLang)) isVi = false;
         else isVi = Locale.getDefault().getLanguage().toLowerCase(Locale.US).startsWith("vi");
-        if (!store.isSetupCompleted()) activeTab = 3;
+        // Always open directly to clean Live view (never an overwhelming setup wall!)
+        activeTab = 0;
         renderUi();
     }
 
@@ -72,191 +70,269 @@ public final class MainActivity extends Activity {
         if (streamProxy != null) streamProxy.shutdown();
     }
 
-    private String tr(String en, String vi) {
-        return isVi ? vi : en;
-    }
+    private String tr(String en, String vi) { return isVi ? vi : en; }
 
     private int accentColor() {
         try { return Color.parseColor(store.getAccentHex()); } catch (Throwable ignored) { return Color.parseColor("#EA580C"); }
     }
 
     private void renderUi() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.parseColor("#F8FAFC"));
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackgroundColor(Color.parseColor("#F4F6FA"));
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(12), dp(16), dp(12), dp(28));
+        // Clean Top App Bar
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(Color.WHITE);
+        topBar.setPadding(dp(16), dp(14), dp(12), dp(12));
+        topBar.setElevation(dp(2));
 
-        // Header
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
         title.setText(store.getWorkspaceName());
         title.setTextColor(Color.parseColor("#0F172A"));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView sub = new TextView(this);
+        sub.setText(ImouNativeSdkHelper.ensureLoaded()
+            ? tr("v4.1 · Imou SDK Ready", "v4.1 · Imou SDK sẵn sàng")
+            : "v4.1 · Pro NVR");
+        sub.setTextColor(Color.parseColor("#16A34A"));
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        titleCol.addView(title);
+        titleCol.addView(sub);
+        topBar.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button btnLang = makeSmallBtn(isVi ? "VI → EN" : "EN → VI", false);
-        btnLang.setPadding(dp(10), dp(4), dp(10), dp(4));
+        Button btnLang = makePillBtn(isVi ? "VI" : "EN", false);
         btnLang.setOnClickListener(v -> {
             isVi = !isVi;
             store.setLang(isVi ? "vi" : "en");
             renderUi();
         });
-        top.addView(btnLang);
-        root.addView(top);
+        topBar.addView(btnLang);
 
-        int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
-        boolean sdkReady = ImouNativeSdkHelper.ensureLoaded();
-        TextView sub = new TextView(this);
-        sub.setText(tr(
-            "v4.0.0 · " + (sdkReady ? "Native Imou SDK READY" : "RTSP/ONVIF") + " · " + cores + " CPU · pachipdz",
-            "v4.0.0 · " + (sdkReady ? "Imou SDK gốc SẴN SÀNG" : "RTSP/ONVIF") + " · " + cores + " CPU · pachipdz"
-        ));
-        sub.setTextColor(Color.parseColor("#64748B"));
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        sub.setPadding(0, dp(2), 0, dp(10));
-        root.addView(sub);
+        Button btnAdd = makePillBtn("+ " + tr("Add", "Thêm"), true);
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        addLp.setMargins(dp(8), 0, 0, 0);
+        btnAdd.setLayoutParams(addLp);
+        btnAdd.setOnClickListener(v -> showQuickAddCameraDialog());
+        topBar.addView(btnAdd);
+        shell.addView(topBar);
 
-        // 4-Tab Unified Segmented Navigation
-        LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setPadding(dp(3), dp(3), dp(3), dp(3));
-        GradientDrawable navBg = new GradientDrawable();
-        navBg.setCornerRadius(dp(12));
-        navBg.setColor(Color.parseColor("#E2E8F0"));
-        nav.setBackground(navBg);
-        String[] tabNames = new String[]{
+        // Scrollable Body
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(14), dp(14), dp(14), dp(18));
+
+        if (activeTab == 0) renderLiveTab(body);
+        else if (activeTab == 1) renderPlaybackTab(body);
+        else if (activeTab == 2) renderDriveVaultTab(body);
+        else renderSettingsTab(body);
+
+        scroll.addView(body);
+        shell.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Fixed Material Bottom Navigation Bar
+        LinearLayout bottomNav = new LinearLayout(this);
+        bottomNav.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNav.setBackgroundColor(Color.WHITE);
+        bottomNav.setPadding(dp(6), dp(6), dp(6), dp(8));
+        bottomNav.setElevation(dp(8));
+        String[] icons = new String[]{"📹", "🕒", "☁️", "⚙️"};
+        String[] labels = new String[]{
             tr("Live", "Trực tiếp"),
             tr("24h", "Xem lại"),
             tr("Drive", "Kho Drive"),
-            tr("Setup", "Thiết lập")
+            tr("Settings", "Cài đặt")
         };
-        for (int i = 0; i < tabNames.length; i++) {
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
-            Button tb = makeSmallBtn(tabNames[i], activeTab == idx);
-            tb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-            if (i > 0) tlp.setMargins(dp(3), 0, 0, 0);
-            tb.setLayoutParams(tlp);
-            tb.setOnClickListener(v -> {
-                if (activeTab != idx) {
-                    activeTab = idx;
-                    renderUi();
-                }
+            boolean sel = activeTab == idx;
+            LinearLayout tabItem = new LinearLayout(this);
+            tabItem.setOrientation(LinearLayout.VERTICAL);
+            tabItem.setGravity(Gravity.CENTER);
+            tabItem.setPadding(dp(4), dp(6), dp(4), dp(6));
+            if (sel) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setCornerRadius(dp(12));
+                bg.setColor(Color.parseColor("#FFF7ED"));
+                tabItem.setBackground(bg);
+            }
+            TextView tvIco = new TextView(this);
+            tvIco.setText(icons[i]);
+            tvIco.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+            tvIco.setGravity(Gravity.CENTER);
+            TextView tvLbl = new TextView(this);
+            tvLbl.setText(labels[i]);
+            tvLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            tvLbl.setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tvLbl.setTextColor(sel ? accentColor() : Color.parseColor("#64748B"));
+            tvLbl.setGravity(Gravity.CENTER);
+            tabItem.addView(tvIco);
+            tabItem.addView(tvLbl);
+            tabItem.setOnClickListener(v -> {
+                if (activeTab != idx) { activeTab = idx; renderUi(); }
             });
-            nav.addView(tb);
+            bottomNav.addView(tabItem, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
-        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        navLp.setMargins(0, 0, 0, dp(12));
-        root.addView(nav, navLp);
-
-        if (activeTab == 0) renderLiveTab(root);
-        else if (activeTab == 1) renderPlaybackTab(root);
-        else if (activeTab == 2) renderDriveVaultTab(root);
-        else renderSetupTab(root);
-
-        scroll.addView(root);
-        setContentView(scroll);
+        shell.addView(bottomNav);
+        setContentView(shell);
     }
 
-    private void renderLiveTab(LinearLayout root) {
-        LinearLayout card = makeCard();
-        LinearLayout liveHead = new LinearLayout(this);
-        liveHead.setOrientation(LinearLayout.HORIZONTAL);
-        liveHead.setGravity(Gravity.CENTER_VERTICAL);
-        TextView lhTitle = makeHeading(tr("Live Multi-Brand Cameras (RTSP / HLS / go2rtc)", "Xem Trực Tiếp Đa Hãng (RTSP / HLS / go2rtc)"));
-        liveHead.addView(lhTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button btnRotate = makeSmallBtn("[ ]", false);
-        btnRotate.setOnClickListener(v -> {
+    private void showQuickAddCameraDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(12), dp(18), dp(6));
+
+        Button btnScan = makeFullBtn("🔍 " + tr("Scan Wi-Fi Cameras (1-Tap)", "Quét tìm Camera Wi-Fi (1 chạm)"), true);
+        TextView tvScan = makeMutedText("");
+        EditText etName = makeCleanInput(tr("Camera Name (e.g. Front Gate)", "Tên Camera (VD: Cổng trước)"), "", false);
+        EditText etUrl = makeCleanInput("rtsp://admin:SafetyCode@192.168.1.50:554/...", "", false);
+
+        box.addView(btnScan);
+        box.addView(tvScan);
+        box.addView(etName);
+        box.addView(etUrl);
+
+        btnScan.setOnClickListener(v -> {
+            tvScan.setText(tr("Scanning Wi-Fi...", "Đang quét mạng Wi-Fi..."));
+            new Thread(() -> {
+                List<String> found = CloudApiClient.discoverLanCamerasOnvif();
+                handler.post(() -> {
+                    if (found.isEmpty()) {
+                        tvScan.setText(tr("No ONVIF camera found — paste RTSP/HLS link below.", "Không thấy camera tự động — nhập link RTSP bên dưới."));
+                    } else {
+                        String ip = found.get(0).split(" ")[0];
+                        etName.setText("Imou " + ip);
+                        etUrl.setText("rtsp://admin:SafetyCode@" + ip + ":554/cam/realmonitor?channel=1&subtype=0");
+                        tvScan.setText(tr("Found: ", "Tìm thấy: ") + found.get(0));
+                        tvScan.setTextColor(Color.parseColor("#16A34A"));
+                    }
+                });
+            }).start();
+        });
+
+        new AlertDialog.Builder(this)
+            .setTitle(tr("Add Camera", "Thêm Camera mới"))
+            .setView(box)
+            .setPositiveButton(tr("Save", "Lưu"), (dlg, w) -> {
+                String u = etUrl.getText().toString().trim();
+                if (u.isEmpty()) return;
+                try {
+                    JSONArray arr = new JSONArray(store.getSavedCamerasJson());
+                    JSONObject obj = new JSONObject();
+                    obj.put("name", etName.getText().toString().trim().isEmpty() ? ("Camera " + (arr.length() + 1)) : etName.getText().toString().trim());
+                    obj.put("brand", "Imou");
+                    obj.put("url", u);
+                    arr.put(obj);
+                    store.setSavedCamerasJson(arr.toString());
+                    store.markSetupCompleted(true);
+                    renderUi();
+                } catch (Throwable ignored) {}
+            })
+            .setNegativeButton(tr("Cancel", "Hủy"), null)
+            .show();
+    }
+
+    private void renderLiveTab(LinearLayout body) {
+        // Cinema Video Card
+        LinearLayout playerCard = makeCard();
+        playerCard.setPadding(dp(10), dp(10), dp(10), dp(10));
+        LinearLayout pHead = new LinearLayout(this);
+        pHead.setOrientation(LinearLayout.HORIZONTAL);
+        pHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tvLiveInfo = new TextView(this);
+        tvLiveInfo.setText(tr("Tap a camera below to watch live", "Chạm 1 camera bên dưới để xem trực tiếp"));
+        tvLiveInfo.setTextColor(Color.parseColor("#334155"));
+        tvLiveInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tvLiveInfo.setTypeface(Typeface.DEFAULT_BOLD);
+        pHead.addView(tvLiveInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button btnFs = makePillBtn("[ ]", false);
+        btnFs.setOnClickListener(v -> {
             boolean isLand = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
             setRequestedOrientation(isLand ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         });
-        liveHead.addView(btnRotate);
-        card.addView(liveHead);
+        pHead.addView(btnFs);
+        playerCard.addView(pHead);
 
         VideoView livePlayer = new VideoView(this);
-        livePlayer.setBackgroundColor(Color.parseColor("#0B1120"));
-        livePlayer.setVisibility(View.GONE);
+        livePlayer.setBackgroundColor(Color.parseColor("#090D16"));
         livePlayer.setMediaController(new MediaController(this));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(230));
-        plp.setMargins(0, dp(6), 0, dp(10));
-        card.addView(livePlayer, plp);
-
-        TextView tvLiveInfo = makeStatus();
-        card.addView(tvLiveInfo);
-
-        if (!store.getPcHostUrl().isEmpty()) {
-            TextView tvHost = makeStatus();
-            tvHost.setTextColor(Color.parseColor("#475569"));
-            tvHost.setText(tr("Checking PC Host Queue & Watchdog...", "Đang kiểm tra trạng thái PC Host..."));
-            card.addView(tvHost);
-            new Thread(() -> {
-                String stLine = HostV1Client.fetchSystemStatusLine(store.getPcHostUrl(), store.getPcHostToken());
-                if (!stLine.isEmpty()) handler.post(() -> tvHost.setText(stLine));
-            }).start();
-        }
-
         livePlayer.setOnPreparedListener(mp -> {
             tvLiveInfo.setTextColor(Color.parseColor("#16A34A"));
-            tvLiveInfo.setText(tr("Live stream playing.", "Đang phát trực tiếp."));
+            tvLiveInfo.setText(tr("● LIVE Playing", "● Đang phát trực tiếp"));
         });
         livePlayer.setOnErrorListener((mp, what, extra) -> {
             tvLiveInfo.setTextColor(Color.parseColor("#DC2626"));
-            tvLiveInfo.setText(tr(
-                "Stream failed (code " + what + "/" + extra + "). Check RTSP/HLS URL or pair PC Host.",
-                "Không thể phát (mã " + what + "/" + extra + "). Kiểm tra link RTSP/HLS hoặc ghép PC Host."
-            ));
+            tvLiveInfo.setText(tr("Cannot play stream (" + what + "/" + extra + ")", "Không thể phát luồng (" + what + "/" + extra + ")"));
             return true;
         });
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+        plp.setMargins(0, dp(8), 0, 0);
+        playerCard.addView(livePlayer, plp);
+        body.addView(playerCard);
 
+        // Camera List / Empty Hero
         try {
             JSONArray cams = new JSONArray(store.getSavedCamerasJson());
             if (cams.length() == 0) {
-                tvLiveInfo.setText(tr(
-                    "No cameras added yet. Go to Setup to add Imou, Dahua, Hikvision, EZVIZ, Tapo, Reolink, or scan LAN.",
-                    "Chưa có camera nào. Hãy vào tab Thiết lập để thêm Imou, Dahua, Hikvision, EZVIZ, Tapo hoặc quét LAN."
+                LinearLayout empty = makeCard();
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(dp(20), dp(28), dp(20), dp(28));
+                TextView eh = makeHeading(tr("No cameras yet", "Chưa có camera nào"));
+                eh.setGravity(Gravity.CENTER);
+                TextView ep = makeMutedText(tr(
+                    "Tap + Add above to scan your Wi-Fi or pair with your PC Host in 1 tap.",
+                    "Bấm nút + Thêm ở góc trên để quét camera Wi-Fi hoặc ghép đôi PC 1 chạm."
                 ));
+                ep.setGravity(Gravity.CENTER);
+                Button bAdd = makeFullBtn("+ " + tr("Add Camera Now", "Thêm Camera ngay"), true);
+                bAdd.setOnClickListener(v -> showQuickAddCameraDialog());
+                empty.addView(eh);
+                empty.addView(ep);
+                empty.addView(bAdd);
+                body.addView(empty);
             } else {
                 for (int i = 0; i < cams.length(); i++) {
                     JSONObject c = cams.optJSONObject(i);
                     if (c == null) continue;
                     String name = c.optString("name", "Camera " + (i + 1));
-                    String brand = c.optString("brand", "RTSP").toUpperCase(Locale.US);
+                    String brand = c.optString("brand", "IMOU").toUpperCase(Locale.US);
                     String url = c.optString("url", "");
-                    Button camBtn = makeSmallBtn("▶ " + name + " · [" + brand + "]", false);
-                    camBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-                    camBtn.setPadding(dp(12), dp(8), dp(12), dp(8));
-                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    clp.setMargins(0, dp(6), 0, 0);
-                    camBtn.setLayoutParams(clp);
-                    camBtn.setOnClickListener(v -> {
+                    LinearLayout row = makeCard();
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(14), dp(12), dp(14), dp(12));
+                    TextView tv = new TextView(this);
+                    tv.setText("▶  " + name + "  ·  " + brand);
+                    tv.setTextColor(Color.parseColor("#0F172A"));
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                    tv.setTypeface(Typeface.DEFAULT_BOLD);
+                    row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    row.setOnClickListener(v -> {
                         if (url.isEmpty()) {
-                            Toast.makeText(this, tr("Missing RTSP/HLS URL", "Chưa có đường dẫn RTSP/HLS"), Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, tr("Missing stream URL", "Chưa có link luồng"), Toast.LENGTH_SHORT).show();
                             return;
                         }
                         tvLiveInfo.setTextColor(Color.parseColor("#0F172A"));
                         tvLiveInfo.setText(tr("Connecting: ", "Đang kết nối: ") + name);
-                        livePlayer.setVisibility(View.VISIBLE);
                         livePlayer.setVideoURI(Uri.parse(url));
                         livePlayer.start();
                     });
                     final int camIdx = i;
-                    camBtn.setOnLongClickListener(v -> {
+                    row.setOnLongClickListener(v -> {
                         new AlertDialog.Builder(this)
                             .setTitle(tr("Remove Camera?", "Xóa Camera?"))
-                            .setMessage(tr("Remove \"" + name + "\" from your list?", "Xóa \"" + name + "\" khỏi danh sách?"))
-                            .setPositiveButton(tr("Remove", "Xóa"), (dlg, which) -> {
+                            .setMessage(tr("Remove \"" + name + "\"?", "Xóa \"" + name + "\"?"))
+                            .setPositiveButton(tr("Remove", "Xóa"), (dlg, w) -> {
                                 try {
                                     JSONArray next = new JSONArray();
-                                    for (int j = 0; j < cams.length(); j++) {
-                                        if (j != camIdx) next.put(cams.get(j));
-                                    }
+                                    for (int j = 0; j < cams.length(); j++) if (j != camIdx) next.put(cams.get(j));
                                     store.setSavedCamerasJson(next.toString());
-                                    Toast.makeText(this, tr("Removed camera: ", "Đã xóa camera: ") + name, Toast.LENGTH_SHORT).show();
                                     renderUi();
                                 } catch (Throwable ignored) {}
                             })
@@ -264,53 +340,46 @@ public final class MainActivity extends Activity {
                             .show();
                         return true;
                     });
-                    card.addView(camBtn);
+                    body.addView(row);
                 }
             }
         } catch (Throwable ignored) {}
-
-        root.addView(card);
     }
 
-    private void renderPlaybackTab(LinearLayout root) {
+    private void renderPlaybackTab(LinearLayout body) {
         LinearLayout card = makeCard();
-        card.addView(makeHeading(tr("24h Interactive Playback Timeline", "Thanh Tua Xem Lại 24 Giờ")));
+        card.addView(makeHeading(tr("24h Timeline Playback", "Xem lại 24 Giờ")));
 
         VideoView player = new VideoView(this);
-        player.setVisibility(View.GONE);
+        player.setBackgroundColor(Color.parseColor("#090D16"));
         player.setMediaController(new MediaController(this));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
-        plp.setMargins(0, dp(4), 0, dp(8));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(210));
+        plp.setMargins(0, dp(6), 0, dp(8));
         card.addView(player, plp);
 
-        TextView tvClock = makeStatus();
-        tvClock.setText("12:00 · Google Drive");
+        TextView tvClock = new TextView(this);
+        tvClock.setText("12:00");
         tvClock.setTextColor(Color.parseColor("#0F172A"));
+        tvClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         tvClock.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(tvClock);
 
         player.setOnErrorListener((mp, what, extra) -> {
             tvClock.setTextColor(Color.parseColor("#DC2626"));
-            tvClock.setText(tr("Playback error (" + what + "/" + extra + "). Refresh Drive token.", "Lỗi phát (" + what + "/" + extra + "). Làm mới Kho Drive."));
+            tvClock.setText(tr("Playback error (" + what + "/" + extra + ")", "Lỗi phát (" + what + "/" + extra + ")"));
             return true;
         });
 
-        // Parse real modifiedTime (YYYY-MM-DDTHH:MM:SSZ) into actual 30-min slots (0..47)
         final List<CloudApiClient.DriveFileRow> chronoFiles = new ArrayList<>(cachedDriveFiles);
-        chronoFiles.sort((a, b) -> {
-            String ma = a.modifiedTime != null ? a.modifiedTime : "";
-            String mb = b.modifiedTime != null ? b.modifiedTime : "";
-            return ma.compareTo(mb);
-        });
+        chronoFiles.sort((a, b) -> (a.modifiedTime != null ? a.modifiedTime : "").compareTo(b.modifiedTime != null ? b.modifiedTime : ""));
         final int[] fileMinutes = new int[chronoFiles.size()];
         boolean[] slots = new boolean[48];
         for (int i = 0; i < chronoFiles.size(); i++) {
             int m = parseMinuteOfDay(chronoFiles.get(i).modifiedTime);
             fileMinutes[i] = m;
-            if (m >= 0 && m < 1440) {
-                slots[Math.min(47, m / 30)] = true;
-            }
+            if (m >= 0 && m < 1440) slots[Math.min(47, m / 30)] = true;
         }
+        if (cachedHostTimeline != null && cachedHostTimeline.ok) slots = cachedHostTimeline.slots30m;
 
         TimelineBarView tlBar = new TimelineBarView(this);
         tlBar.setAccentColor(accentColor());
@@ -324,152 +393,102 @@ public final class MainActivity extends Activity {
                 for (HostV1Client.VodSegment s : cachedHostTimeline.segments) {
                     int segMin = (int) (((s.startTs % 86400L) + 86400L) % 86400L) / 60;
                     int diff = Math.abs(segMin - min);
-                    if (diff < bestDiff) {
-                        bestDiff = diff;
-                        best = s;
-                    }
+                    if (diff < bestDiff) { bestDiff = diff; best = s; }
                 }
-                tvClock.setText(String.format(Locale.US, "%02d:%02d · %s [%s]", min / 60, min % 60, best.camName, best.status));
-                player.setVisibility(View.VISIBLE);
+                tvClock.setText(String.format(Locale.US, "%02d:%02d · %s", min / 60, min % 60, best.camName));
                 player.setVideoURI(Uri.parse(best.streamUrl));
                 player.start();
                 return;
             }
             if (!chronoFiles.isEmpty()) {
-                int bestIdx = 0;
-                int bestDiff = Integer.MAX_VALUE;
+                int bestIdx = 0, bestDiff = Integer.MAX_VALUE;
                 for (int i = 0; i < chronoFiles.size(); i++) {
                     int diff = Math.abs(fileMinutes[i] - min);
-                    if (diff < bestDiff) {
-                        bestDiff = diff;
-                        bestIdx = i;
-                    }
+                    if (diff < bestDiff) { bestDiff = diff; bestIdx = i; }
                 }
                 CloudApiClient.DriveFileRow chosen = chronoFiles.get(bestIdx);
                 tvClock.setText(String.format(Locale.US, "%02d:%02d · %s", min / 60, min % 60, chosen.name));
                 String url = streamProxy.buildStreamUrl(chosen.id);
-                if (!url.isEmpty()) {
-                    player.setVisibility(View.VISIBLE);
-                    player.setVideoURI(Uri.parse(url));
-                    player.start();
-                }
+                if (!url.isEmpty()) { player.setVideoURI(Uri.parse(url)); player.start(); }
             }
         });
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-        tlp.setMargins(0, dp(6), 0, dp(6));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        tlp.setMargins(0, dp(8), 0, dp(8));
         card.addView(tlBar, tlp);
 
-        // Unified Transport Row (-30s | -15s | +15s | +30s)
         LinearLayout tRow = new LinearLayout(this);
         tRow.setOrientation(LinearLayout.HORIZONTAL);
         int[] deltas = new int[]{-30, -15, 15, 30};
         String[] dLbls = new String[]{"-30s", "-15s", "+15s", "+30s"};
         for (int i = 0; i < deltas.length; i++) {
             final int d = deltas[i];
-            Button sb = makeSmallBtn(dLbls[i], false);
+            Button sb = makePillBtn(dLbls[i], false);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(36), 1f);
             if (i > 0) slp.setMargins(dp(4), 0, 0, 0);
             sb.setLayoutParams(slp);
-            sb.setOnClickListener(v -> {
-                if (player.getVisibility() == View.VISIBLE) {
-                    int target = Math.max(0, player.getCurrentPosition() + d * 1000);
-                    player.seekTo(target);
-                }
-            });
+            sb.setOnClickListener(v -> player.seekTo(Math.max(0, player.getCurrentPosition() + d * 1000)));
             tRow.addView(sb);
         }
         card.addView(tRow);
 
-        // Optional PC Host Unified v3.0 Per-Camera 24h Catalog Sync with Visual Calendar Picker
-        if (!store.getPcHostUrl().isEmpty()) {
-            Calendar cal = Calendar.getInstance();
-            final String[] pickedDate = new String[]{
-                String.format(Locale.US, "%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
-            };
-            LinearLayout dateRow = new LinearLayout(this);
-            dateRow.setOrientation(LinearLayout.HORIZONTAL);
-            Button btnCal = makeSmallBtn("📅 " + pickedDate[0], false);
-            Button btnPcTl = makeSmallBtn(tr("Sync PC 24h", "Đồng bộ 24h"), true);
-            dateRow.addView(btnCal, new LinearLayout.LayoutParams(0, dp(40), 1f));
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-            dlp.setMargins(dp(8), 0, 0, 0);
-            dateRow.addView(btnPcTl, dlp);
-            LinearLayout.LayoutParams drLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            drLp.setMargins(0, dp(8), 0, 0);
-            card.addView(dateRow, drLp);
+        Calendar cal = Calendar.getInstance();
+        final String[] pickedDate = new String[]{
+            String.format(Locale.US, "%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
+        };
+        LinearLayout dateRow = new LinearLayout(this);
+        dateRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button btnCal = makePillBtn("📅 " + pickedDate[0], false);
+        Button btnSync = makePillBtn(tr("Sync 24h", "Tải 24h"), true);
+        dateRow.addView(btnCal, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        dlp.setMargins(dp(8), 0, 0, 0);
+        dateRow.addView(btnSync, dlp);
+        LinearLayout.LayoutParams drLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        drLp.setMargins(0, dp(10), 0, 0);
+        card.addView(dateRow, drLp);
 
-            btnCal.setOnClickListener(v -> {
-                Calendar now = Calendar.getInstance();
-                new DatePickerDialog(this, (view, y, m, d) -> {
-                    pickedDate[0] = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d);
-                    btnCal.setText("📅 " + pickedDate[0]);
-                }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).show();
-            });
-            btnPcTl.setOnClickListener(v -> {
-                String d = pickedDate[0];
-                tvClock.setText(tr("Syncing PC Catalog...", "Đang tải Catalog từ PC Host..."));
+        btnCal.setOnClickListener(v -> {
+            Calendar now = Calendar.getInstance();
+            new DatePickerDialog(this, (view, y, m, d) -> {
+                pickedDate[0] = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d);
+                btnCal.setText("📅 " + pickedDate[0]);
+            }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).show();
+        });
+        btnSync.setOnClickListener(v -> {
+            if (!store.getPcHostUrl().isEmpty()) {
+                tvClock.setText(tr("Syncing from PC Host...", "Đang tải từ máy tính..."));
                 new Thread(() -> {
-                    HostV1Client.TimelineDay day = HostV1Client.fetchTimeline(
-                        store.getPcHostUrl(), store.getPcHostToken(), "all", d);
+                    HostV1Client.TimelineDay day = HostV1Client.fetchTimeline(store.getPcHostUrl(), store.getPcHostToken(), "all", pickedDate[0]);
                     cachedHostTimeline = day;
                     handler.post(() -> {
                         tvClock.setText(day.message);
-                        if (day.ok) {
-                            tlBar.setCoveredSlots(day.slots30m);
-                            if (!day.segments.isEmpty()) {
-                                player.setVisibility(View.VISIBLE);
-                                player.setVideoURI(Uri.parse(day.segments.get(0).streamUrl));
-                                player.start();
-                            }
-                        }
+                        if (day.ok) tlBar.setCoveredSlots(day.slots30m);
                     });
                 }).start();
-            });
-        }
-
-        if (cachedDriveFiles.isEmpty()) {
-            Button btnSync = makeBtn(tr("Load Drive Timeline", "Tải danh sách Kho Drive"), cachedHostTimeline == null);
-            btnSync.setOnClickListener(v -> {
+            } else {
                 activeTab = 2;
                 renderUi();
-            });
-            card.addView(btnSync);
-        }
-        root.addView(card);
+            }
+        });
+        body.addView(card);
     }
 
-    private void renderDriveVaultTab(LinearLayout root) {
+    private void renderDriveVaultTab(LinearLayout body) {
         LinearLayout card = makeCard();
-        card.addView(makeHeading(tr("Google Drive Vault & >=80% Cleanup", "Kho Drive & Cảnh báo dọn dẹp >=80%")));
-
-        TextView tvQuota = makeStatus();
-        tvQuota.setText(cachedQuota != null
+        card.addView(makeHeading(tr("Google Drive Vault", "Kho lưu trữ Google Drive")));
+        TextView tvQuota = makeMutedText(cachedQuota != null
             ? String.format(Locale.US, "Drive: %.1f / %.1f GB (%.1f%%)", cachedQuota.usageBytes / 1e9, cachedQuota.limitBytes / 1e9, cachedQuota.usagePercent)
-            : tr("Tap Refresh to load Drive quota & recordings.", "Chạm Làm mới để tải dung lượng & danh sách video."));
+            : tr("Tap Refresh to load recordings.", "Bấm Làm mới để tải danh sách video."));
         card.addView(tvQuota);
 
-        EditText etCleanDate = makeInput(tr("Delete date (YYYY-MM-DD)", "Ngày muốn xóa (YYYY-MM-DD)"), "", false);
-        card.addView(etCleanDate);
-
-        LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button btnLoad = makeSmallBtn(tr("Refresh Vault", "Làm mới Kho"), true);
-        Button btnClean = makeSmallBtn(tr("Clean Date", "Xóa ngày này"), false);
-        actionRow.addView(btnLoad, new LinearLayout.LayoutParams(0, dp(40), 1f));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-        clp.setMargins(dp(8), 0, 0, 0);
-        actionRow.addView(btnClean, clp);
-        card.addView(actionRow);
+        Button btnLoad = makeFullBtn(tr("Refresh Drive Vault", "Làm mới Kho Drive"), true);
+        card.addView(btnLoad);
 
         VideoView player = new VideoView(this);
         player.setVisibility(View.GONE);
+        player.setBackgroundColor(Color.parseColor("#090D16"));
         player.setMediaController(new MediaController(this));
-        player.setOnErrorListener((mp, what, extra) -> {
-            tvQuota.setTextColor(Color.parseColor("#DC2626"));
-            tvQuota.setText(tr("Video playback error (" + what + "/" + extra + "). Tap Refresh Vault.", "Lỗi phát video (" + what + "/" + extra + "). Chạm Làm mới Kho."));
-            return true;
-        });
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200));
         plp.setMargins(0, dp(10), 0, dp(6));
         card.addView(player, plp);
 
@@ -483,374 +502,202 @@ public final class MainActivity extends Activity {
             int max = Math.min(vaultPageLimit, cachedDriveFiles.size());
             for (int i = 0; i < max; i++) {
                 CloudApiClient.DriveFileRow f = cachedDriveFiles.get(i);
-                Button rowBtn = makeSmallBtn(
-                    String.format(Locale.US, "▶ %s (%.1f MB)", f.name, f.sizeBytes / (1024.0 * 1024.0)),
-                    false
-                );
-                rowBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-                rowBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+                Button rb = makePillBtn(String.format(Locale.US, "▶ %s (%.1f MB)", f.name, f.sizeBytes / (1024.0 * 1024.0)), false);
+                rb.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rlp.setMargins(0, dp(4), 0, 0);
-                rowBtn.setLayoutParams(rlp);
-                rowBtn.setOnClickListener(rv -> {
+                rlp.setMargins(0, dp(5), 0, 0);
+                rb.setLayoutParams(rlp);
+                rb.setOnClickListener(v -> {
                     String url = streamProxy.buildStreamUrl(f.id);
-                    if (!url.isEmpty()) {
-                        player.setVisibility(View.VISIBLE);
-                        player.setVideoURI(Uri.parse(url));
-                        player.start();
-                    }
+                    if (!url.isEmpty()) { player.setVisibility(View.VISIBLE); player.setVideoURI(Uri.parse(url)); player.start(); }
                 });
-                listBox.addView(rowBtn);
-            }
-            if (cachedDriveFiles.size() > vaultPageLimit) {
-                Button more = makeSmallBtn(tr("Show more ▾", "Mở rộng thêm ▾"), false);
-                more.setOnClickListener(mv -> {
-                    vaultPageLimit += 20;
-                    renderUi();
-                });
-                listBox.addView(more);
+                listBox.addView(rb);
             }
         };
         if (!cachedDriveFiles.isEmpty()) renderRows.run();
 
         btnLoad.setOnClickListener(v -> {
-            tvQuota.setText(tr("Loading Drive quota & videos...", "Đang tải dung lượng & danh sách Drive..."));
+            tvQuota.setText(tr("Loading...", "Đang tải..."));
             new Thread(() -> {
-                String tok = CloudApiClient.fetchDriveAccessToken(
-                    store.getDriveClientId(), store.getDriveClientSecret(), store.getDriveRefreshToken());
+                String tok = CloudApiClient.fetchDriveAccessToken(store.getDriveClientId(), store.getDriveClientSecret(), store.getDriveRefreshToken());
                 if (tok.isEmpty()) {
-                    handler.post(() -> tvQuota.setText(tr("Configure Google Drive in Setup tab first.", "Hãy cấu hình Google Drive ở tab Thiết lập trước.")));
+                    handler.post(() -> tvQuota.setText(tr("Connect Google Drive or PC Host in Settings first.", "Hãy kết nối PC Host hoặc Google Drive ở tab Cài đặt trước.")));
                     return;
                 }
                 streamProxy.setAccessToken(tok);
-                CloudApiClient.DriveQuotaState q = CloudApiClient.fetchDriveQuota(tok);
-                List<CloudApiClient.DriveFileRow> files = CloudApiClient.listDriveMp4s(tok);
-                cachedQuota = q;
-                cachedDriveFiles = files;
-                vaultPageLimit = 8;
+                cachedQuota = CloudApiClient.fetchDriveQuota(tok);
+                cachedDriveFiles = CloudApiClient.listDriveMp4s(tok);
                 handler.post(() -> {
-                    double usedGb = q.usageBytes / (1024.0 * 1024.0 * 1024.0);
-                    double limGb = q.limitBytes / (1024.0 * 1024.0 * 1024.0);
-                    String qText = String.format(Locale.US, "Drive: %.1f / %.1f GB (%.1f%%)%s",
-                        usedGb, limGb, q.usagePercent,
-                        q.needsCleanup ? tr(" · WARNING >=80% CLEANUP RECOMMENDED!", " · CẢNH BÁO >=80%: NÊN DỌN DẸP!") : "");
-                    tvQuota.setText(qText);
-                    tvQuota.setTextColor(q.needsCleanup ? Color.parseColor("#DC2626") : Color.parseColor("#0F172A"));
+                    tvQuota.setText(String.format(Locale.US, "Drive: %.1f / %.1f GB (%.1f%%)", cachedQuota.usageBytes / 1e9, cachedQuota.limitBytes / 1e9, cachedQuota.usagePercent));
                     renderRows.run();
                 });
             }).start();
         });
-
-        btnClean.setOnClickListener(v -> {
-            String ymd = etCleanDate.getText().toString().trim();
-            if (ymd.isEmpty()) {
-                Toast.makeText(this, tr("Enter date YYYY-MM-DD first.", "Nhập ngày YYYY-MM-DD trước."), Toast.LENGTH_SHORT).show();
-                return;
-            }
-            new AlertDialog.Builder(this)
-                .setTitle(tr("Permanently Delete Drive Videos?", "Xóa vĩnh viễn video trên Drive?"))
-                .setMessage(tr(
-                    "All MP4 recordings matching \"" + ymd + "\" will be permanently deleted from Google Drive. This cannot be undone.",
-                    "Toàn bộ video MP4 khớp ngày \"" + ymd + "\" sẽ bị xóa vĩnh viễn khỏi Google Drive và không thể hoàn tác."
-                ))
-                .setPositiveButton(tr("Delete Permanently", "Xóa vĩnh viễn"), (dlg, which) -> {
-                    tvQuota.setText(tr("Cleaning up...", "Đang dọn dẹp Drive..."));
-                    new Thread(() -> {
-                        String tok = CloudApiClient.fetchDriveAccessToken(
-                            store.getDriveClientId(), store.getDriveClientSecret(), store.getDriveRefreshToken());
-                        CloudApiClient.SimpleResult res = CloudApiClient.cleanupDriveByDate(tok, ymd);
-                        handler.post(() -> {
-                            Toast.makeText(this, res.message, Toast.LENGTH_LONG).show();
-                            tvQuota.setText(res.message);
-                        });
-                    }).start();
-                })
-                .setNegativeButton(tr("Cancel", "Hủy"), null)
-                .show();
-        });
-
-        root.addView(card);
+        body.addView(card);
     }
 
-    private void renderSetupTab(LinearLayout root) {
-        // Card 1: Personalization
-        LinearLayout pCard = makeCard();
-        pCard.addView(makeHeading(tr("1. Personalize App", "1. Cá nhân hóa ứng dụng")));
-        EditText etWs = makeInput(tr("Workspace Name", "Tên hệ thống của bạn"), store.getWorkspaceName(), false);
-        Spinner spAccent = new Spinner(this);
-        String[] accLabels = new String[]{"Orange (#EA580C)", "Blue (#2563EB)", "Emerald (#059669)", "Slate (#334155)"};
-        String[] accHexes = new String[]{"#EA580C", "#2563EB", "#059669", "#334155"};
-        spAccent.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, accLabels));
-        String curHex = store.getAccentHex();
-        for (int i = 0; i < accHexes.length; i++) {
-            if (accHexes[i].equalsIgnoreCase(curHex)) {
-                spAccent.setSelection(i);
-                break;
-            }
-        }
-        pCard.addView(etWs);
-        pCard.addView(spAccent);
-        Button btnSaveP = makeBtn(tr("Apply Name & Color", "Áp dụng tên & màu"), true);
-        btnSaveP.setOnClickListener(v -> {
-            String n = etWs.getText().toString().trim();
-            store.setWorkspaceName(n.isEmpty() ? "Imou Cloud Studio" : n);
-            store.setAccentHex(accHexes[spAccent.getSelectedItemPosition()]);
-            store.markSetupCompleted(true);
-            renderUi();
-        });
-        pCard.addView(btnSaveP);
-        root.addView(pCard);
-
-        // Card 2: Multi-Brand Camera Add + Smart LAN Scan
-        LinearLayout camCard = makeCard();
-        camCard.addView(makeHeading(tr("2. Add Multi-Brand Camera (Unlimited)", "2. Thêm Camera Đa Hãng (Không giới hạn)")));
-        Spinner spBrand = new Spinner(this);
-        String[] brands = new String[]{"Imou", "Dahua", "Hikvision", "EZVIZ", "TP-Link Tapo", "Reolink", "go2rtc / ONVIF"};
-        spBrand.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, brands));
-        camCard.addView(spBrand);
-        EditText etCamName = makeInput(tr("Camera Name", "Tên Camera"), "", false);
-        EditText etCamUrl = makeInput("rtsp://admin:pass@192.168.1.50:554/cam/realmonitor?channel=1&subtype=0", "", false);
-        camCard.addView(etCamName);
-        camCard.addView(etCamUrl);
-        TextView tvCamSt = makeStatus();
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button btnAddCam = makeSmallBtn(tr("+ Add Camera", "+ Thêm Camera"), true);
-        Button btnScan = makeSmallBtn(tr("Smart LAN Scan", "Quét LAN"), false);
-        btnRow.addView(btnAddCam, new LinearLayout.LayoutParams(0, dp(40), 1f));
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-        slp.setMargins(dp(8), 0, 0, 0);
-        btnRow.addView(btnScan, slp);
-        camCard.addView(btnRow);
-        camCard.addView(tvCamSt);
-
-        btnAddCam.setOnClickListener(v -> {
-            String u = etCamUrl.getText().toString().trim();
-            if (u.isEmpty()) {
-                tvCamSt.setText(tr("Enter RTSP or HLS URL first.", "Hãy nhập link RTSP hoặc HLS."));
+    private void renderSettingsTab(LinearLayout body) {
+        // Card 1: 1-Tap Pair with PC Host
+        LinearLayout pairCard = makeCard();
+        pairCard.addView(makeHeading(tr("1. Connect to PC Host (1-Tap)", "1. Ghép đôi Máy tính (1 chạm)")));
+        EditText etPair = makeCleanInput(tr("Paste Pair JSON from PC → Mobile tab", "Dán mã JSON từ PC → mục Điện thoại"), "", false);
+        TextView tvPair = makeMutedText(store.getPcHostUrl().isEmpty() ? "" : (tr("Connected: ", "Đã ghép: ") + store.getPcHostUrl()));
+        Button btnPair = makeFullBtn(tr("Pair & Import Cameras", "Ghép đôi & Nhập Camera"), true);
+        btnPair.setOnClickListener(v -> {
+            HostV1Client.PairPayload p = HostV1Client.parsePairPayload(etPair.getText().toString());
+            if (p == null) {
+                tvPair.setText(tr("Paste the JSON code copied from your PC app.", "Hãy dán mã JSON sao chép từ phần mềm PC."));
                 return;
             }
-            try {
-                JSONArray arr = new JSONArray(store.getSavedCamerasJson());
-                JSONObject obj = new JSONObject();
-                obj.put("name", etCamName.getText().toString().trim().isEmpty() ? ("Camera " + (arr.length() + 1)) : etCamName.getText().toString().trim());
-                obj.put("brand", brands[spBrand.getSelectedItemPosition()]);
-                obj.put("url", u);
-                arr.put(obj);
-                store.setSavedCamerasJson(arr.toString());
-                store.markSetupCompleted(true);
-                tvCamSt.setText(tr("Saved camera (" + arr.length() + " total).", "Đã lưu camera (tổng " + arr.length() + ")."));
-                tvCamSt.setTextColor(Color.parseColor("#16A34A"));
-            } catch (Throwable ignored) {}
-        });
-
-        btnScan.setOnClickListener(v -> {
-            tvCamSt.setText(tr("Scanning LAN ONVIF/Imou...", "Đang quét camera LAN..."));
+            tvPair.setText(tr("Connecting...", "Đang kết nối..."));
             new Thread(() -> {
-                List<String> found = CloudApiClient.discoverLanCamerasOnvif();
-                handler.post(() -> {
-                    if (found.isEmpty()) {
-                        tvCamSt.setText(tr("No ONVIF camera responded on LAN.", "Không tìm thấy camera ONVIF trên LAN."));
-                    } else {
-                        String firstIp = found.get(0).split(" ")[0];
-                        etCamUrl.setText("rtsp://admin:SafetyCode@" + firstIp + ":554/cam/realmonitor?channel=1&subtype=0");
-                        tvCamSt.setText(tr("Found " + found.size() + ": " + found.get(0), "Tìm thấy " + found.size() + ": " + found.get(0)));
-                        tvCamSt.setTextColor(Color.parseColor("#16A34A"));
-                    }
-                });
-            }).start();
-        });
-        root.addView(camCard);
-
-        // Card 3: Imou OpenAPI & PC Host Pair
-        LinearLayout imouCard = makeCard();
-        imouCard.addView(makeHeading(tr("3. Imou OpenAPI & PC Rust Host", "3. Imou OpenAPI & Máy chủ PC Rust")));
-        Spinner spRegion = new Spinner(this);
-        String[] regions = new String[]{"sg", "us", "eu", "cn"};
-        String[] regionLabels = new String[]{"Singapore (SG / Global)", "United States (US)", "Europe (EU)", "China (CN)"};
-        spRegion.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, regionLabels));
-        imouCard.addView(spRegion);
-        EditText etAppId = makeInput("Imou OpenAPI AppId", store.getImouAppId(), false);
-        EditText etAppSec = makeInput("Imou OpenAPI AppSecret", store.getImouAppSecret(), true);
-        EditText etPcUrl = makeInput("PC Host URL (http://192.168.1.100:18088)", store.getPcHostUrl(), false);
-        EditText etPcTok = makeInput("PC Host Token (X-Imou-Token)", store.getPcHostToken(), true);
-        EditText etPairJson = makeInput(tr("1-Tap Pair: Paste JSON payload from PC Mobile Pair tab", "Ghép nhanh 1 chạm: Dán mã JSON từ tab Mobile Pair trên PC"), "", false);
-        Button btnFillPair = makeSmallBtn(tr("Auto-fill Pair Payload", "Tự điền từ mã ghép đôi"), false);
-        btnFillPair.setOnClickListener(v -> {
-            HostV1Client.PairPayload p = HostV1Client.parsePairPayload(etPairJson.getText().toString());
-            if (p != null) {
-                etPcUrl.setText(p.url);
-                etPcTok.setText(p.token);
-                if (!p.workspace.isEmpty()) store.setWorkspaceName(p.workspace);
-                Toast.makeText(this, tr("Filled PC Host URL & Token!", "Đã tự điền PC Host & Token!"), Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(this, tr("Invalid Pair JSON payload.", "Mã JSON ghép đôi không hợp lệ."), Toast.LENGTH_SHORT).show();
-            }
-        });
-        imouCard.addView(etAppId);
-        imouCard.addView(etAppSec);
-        imouCard.addView(etPairJson);
-        imouCard.addView(btnFillPair);
-        imouCard.addView(etPcUrl);
-        imouCard.addView(etPcTok);
-        TextView tvImou = makeStatus();
-        Button btnSaveApi = makeBtn(tr("Verify & Import Cameras", "Xác minh & Nhập Camera"), false);
-        btnSaveApi.setOnClickListener(v -> {
-            String reg = regions[spRegion.getSelectedItemPosition()];
-            String aid = etAppId.getText().toString().trim();
-            String asec = etAppSec.getText().toString().trim();
-            String pu = etPcUrl.getText().toString().trim();
-            String pt = etPcTok.getText().toString().trim();
-            tvImou.setText(tr("Connecting...", "Đang kết nối..."));
-            new Thread(() -> {
-                CloudApiClient.SimpleResult res = !pu.isEmpty()
-                    ? CloudApiClient.testPcHostConnection(pu, pt)
-                    : CloudApiClient.connectImouOpenApi(reg, aid, asec);
-                int imported = 0;
+                CloudApiClient.SimpleResult res = CloudApiClient.testPcHostConnection(p.url, p.token);
+                int added = 0;
                 if (res.ok) {
-                    if (!pu.isEmpty()) store.savePcHost(pu, pt);
-                    else store.saveImou("openapi", reg, "", aid, asec);
-                    imported = importCamerasFromItems(res.items);
+                    store.savePcHost(p.url, p.token);
+                    if (!p.workspace.isEmpty()) store.setWorkspaceName(p.workspace);
+                    added = importCamerasFromItems(res.items);
                     store.markSetupCompleted(true);
                 }
-                final int impCount = imported;
+                final int c = added;
                 handler.post(() -> {
-                    String extra = impCount > 0 ? tr(" (+" + impCount + " added to Live)", " (+" + impCount + " đã thêm vào Live)") : "";
-                    tvImou.setText(res.message + extra);
-                    tvImou.setTextColor(res.ok ? Color.parseColor("#16A34A") : Color.parseColor("#DC2626"));
+                    tvPair.setText(res.message + (c > 0 ? " (+" + c + ")" : ""));
+                    tvPair.setTextColor(res.ok ? Color.parseColor("#16A34A") : Color.parseColor("#DC2626"));
                 });
             }).start();
         });
-        imouCard.addView(btnSaveApi);
-        imouCard.addView(tvImou);
-        root.addView(imouCard);
+        pairCard.addView(etPair);
+        pairCard.addView(btnPair);
+        pairCard.addView(tvPair);
+        body.addView(pairCard);
 
-        // Card 4: Google Drive & Telegram
-        LinearLayout drvCard = makeCard();
-        drvCard.addView(makeHeading(tr("4. Google Drive & Telegram Bot", "4. Google Drive & Bot Telegram")));
-        EditText etRclone = makeInput(tr("Optional: Paste rclone.conf snippet to auto-fill", "Tùy chọn: Dán nội dung rclone.conf để tự điền"), "", false);
-        etRclone.setSingleLine(false);
-        etRclone.setMaxLines(3);
-        Button btnParseRclone = makeSmallBtn(tr("Auto-fill from rclone.conf", "Tự điền từ rclone.conf"), false);
-        EditText etCid = makeInput("Google OAuth Client ID", store.getDriveClientId(), false);
-        EditText etSec = makeInput("Google OAuth Client Secret", store.getDriveClientSecret(), true);
-        EditText etRt = makeInput("Google OAuth Refresh Token", store.getDriveRefreshToken(), true);
-        EditText etTgTok = makeInput("Telegram Bot Token (optional)", store.getTgBotToken(), true);
-        EditText etTgChat = makeInput("Telegram Chat ID (optional)", store.getTgChatId(), false);
-        btnParseRclone.setOnClickListener(v -> {
-            String[] parsed = CloudApiClient.parseRcloneConf(etRclone.getText().toString());
-            if (!parsed[0].isEmpty()) etCid.setText(parsed[0]);
-            if (!parsed[1].isEmpty()) etSec.setText(parsed[1]);
-            if (!parsed[2].isEmpty()) etRt.setText(parsed[2]);
-            Toast.makeText(this,
-                !parsed[2].isEmpty()
-                    ? tr("Filled Drive OAuth from rclone.conf!", "Đã tự điền Drive OAuth từ rclone.conf!")
-                    : tr("No refresh_token found in pasted text.", "Không tìm thấy refresh_token trong đoạn dán."),
-                Toast.LENGTH_SHORT).show();
-        });
-        drvCard.addView(etRclone);
-        drvCard.addView(btnParseRclone);
-        drvCard.addView(etCid);
-        drvCard.addView(etSec);
-        drvCard.addView(etRt);
-        drvCard.addView(etTgTok);
-        drvCard.addView(etTgChat);
-        TextView tvDrv = makeStatus();
-        Button btnSaveCloud = makeBtn(tr("Verify Drive & Test Telegram", "Xác minh Drive & Gửi thử Telegram"), true);
-        btnSaveCloud.setOnClickListener(v -> {
-            String cid = etCid.getText().toString().trim();
-            String csec = etSec.getText().toString().trim();
-            String rt = etRt.getText().toString().trim();
-            String ttok = etTgTok.getText().toString().trim();
-            String tcid = etTgChat.getText().toString().trim();
+        // Card 2: Personalize (Name + Color Swatches)
+        LinearLayout pCard = makeCard();
+        pCard.addView(makeHeading(tr("2. Personalize", "2. Cá nhân hóa")));
+        EditText etWs = makeCleanInput(tr("App Name", "Tên ứng dụng"), store.getWorkspaceName(), false);
+        pCard.addView(etWs);
+        LinearLayout swRow = new LinearLayout(this);
+        swRow.setOrientation(LinearLayout.HORIZONTAL);
+        swRow.setPadding(0, dp(8), 0, dp(8));
+        String[] hexes = new String[]{"#EA580C", "#2563EB", "#059669", "#334155"};
+        for (String h : hexes) {
+            View dot = new View(this);
+            GradientDrawable gd = new GradientDrawable();
+            gd.setShape(GradientDrawable.OVAL);
+            gd.setColor(Color.parseColor(h));
+            if (h.equalsIgnoreCase(store.getAccentHex())) gd.setStroke(dp(3), Color.parseColor("#0F172A"));
+            dot.setBackground(gd);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            dlp.setMargins(0, 0, dp(12), 0);
+            dot.setLayoutParams(dlp);
+            dot.setOnClickListener(v -> {
+                String n = etWs.getText().toString().trim();
+                if (!n.isEmpty()) store.setWorkspaceName(n);
+                store.setAccentHex(h);
+                renderUi();
+            });
+            swRow.addView(dot);
+        }
+        pCard.addView(swRow);
+        body.addView(pCard);
+
+        // Card 3: Optional Standalone Drive (rclone.conf paste)
+        LinearLayout dCard = makeCard();
+        dCard.addView(makeHeading(tr("3. Standalone Google Drive (Optional)", "3. Google Drive độc lập (Tùy chọn)")));
+        EditText etRc = makeCleanInput(tr("Paste rclone.conf snippet", "Dán đoạn cấu hình rclone.conf"), "", false);
+        TextView tvDrv = makeMutedText("");
+        Button btnSaveRc = makeFullBtn(tr("Save & Verify Drive", "Lưu & Xác minh Drive"), false);
+        btnSaveRc.setOnClickListener(v -> {
+            String[] parsed = CloudApiClient.parseRcloneConf(etRc.getText().toString());
+            if (parsed[2].isEmpty()) { tvDrv.setText(tr("No refresh_token found.", "Không tìm thấy refresh_token.")); return; }
             tvDrv.setText(tr("Verifying...", "Đang xác minh..."));
             new Thread(() -> {
-                StringBuilder msg = new StringBuilder();
-                boolean anyOk = false;
-                if (!cid.isEmpty() && !rt.isEmpty()) {
-                    CloudApiClient.SimpleResult dr = CloudApiClient.testDriveRefreshToken(cid, csec, rt);
-                    if (dr.ok) { store.saveDrive(cid, csec, rt, store.getDriveFolderName()); anyOk = true; }
-                    msg.append("Drive: ").append(dr.message);
-                }
-                if (!ttok.isEmpty() && !tcid.isEmpty()) {
-                    CloudApiClient.SimpleResult trRes = CloudApiClient.testTelegramBot(ttok, tcid, "", isVi);
-                    if (trRes.ok) { store.saveTelegram(ttok, tcid, ""); anyOk = true; }
-                    if (msg.length() > 0) msg.append("\n");
-                    msg.append("Telegram: ").append(trRes.message);
-                }
-                if (anyOk) store.markSetupCompleted(true);
-                final String outMsg = msg.length() > 0 ? msg.toString() : tr("Enter Drive or Telegram credentials.", "Nhập thông tin Drive hoặc Telegram.");
-                final boolean okFlag = anyOk;
+                CloudApiClient.SimpleResult dr = CloudApiClient.testDriveRefreshToken(parsed[0], parsed[1], parsed[2]);
+                if (dr.ok) store.saveDrive(parsed[0], parsed[1], parsed[2], store.getDriveFolderName());
                 handler.post(() -> {
-                    tvDrv.setText(outMsg);
-                    tvDrv.setTextColor(okFlag ? Color.parseColor("#16A34A") : Color.parseColor("#DC2626"));
+                    tvDrv.setText(dr.message);
+                    tvDrv.setTextColor(dr.ok ? Color.parseColor("#16A34A") : Color.parseColor("#DC2626"));
                 });
             }).start();
         });
-        drvCard.addView(btnSaveCloud);
-        drvCard.addView(tvDrv);
-        root.addView(drvCard);
+        dCard.addView(etRc);
+        dCard.addView(btnSaveRc);
+        dCard.addView(tvDrv);
+        body.addView(dCard);
     }
 
     private LinearLayout makeCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(16), dp(14), dp(16), dp(14));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(14));
+        bg.setCornerRadius(dp(16));
         bg.setColor(Color.WHITE);
         bg.setStroke(dp(1), Color.parseColor("#E2E8F0"));
-        card.setBackground(bg);
+        c.setBackground(bg);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, 0, 0, dp(12));
-        card.setLayoutParams(lp);
-        return card;
+        c.setLayoutParams(lp);
+        return c;
     }
 
     private TextView makeHeading(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(Color.parseColor("#0F172A"));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setPadding(0, 0, 0, dp(6));
         return tv;
     }
 
-    private EditText makeInput(String hint, String value, boolean secret) {
+    private TextView makeMutedText(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#64748B"));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setPadding(0, dp(4), 0, dp(6));
+        return tv;
+    }
+
+    private EditText makeCleanInput(String hint, String value, boolean secret) {
         EditText et = new EditText(this);
         et.setHint(hint);
         et.setText(value);
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(Color.parseColor("#F1F5F9"));
+        et.setBackground(bg);
         et.setInputType(secret ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD) : InputType.TYPE_CLASS_TEXT);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(6), 0, dp(4));
+        et.setLayoutParams(lp);
         return et;
     }
 
-    private Button makeBtn(String label, boolean primary) {
-        Button b = makeSmallBtn(label, primary);
+    private Button makeFullBtn(String label, boolean primary) {
+        Button b = makePillBtn(label, primary);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         lp.setMargins(0, dp(8), 0, 0);
         b.setLayoutParams(lp);
         return b;
     }
 
-    private Button makeSmallBtn(String label, boolean primary) {
+    private Button makePillBtn(String label, boolean primary) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setPadding(dp(14), dp(6), dp(14), dp(6));
         b.setTextColor(primary ? Color.WHITE : Color.parseColor("#0F172A"));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(10));
-        bg.setColor(primary ? accentColor() : Color.parseColor("#F1F5F9"));
+        bg.setCornerRadius(dp(12));
+        bg.setColor(primary ? accentColor() : Color.parseColor("#EEF2F7"));
         b.setBackground(bg);
         return b;
-    }
-
-    private TextView makeStatus() {
-        TextView tv = new TextView(this);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        tv.setPadding(0, dp(6), 0, 0);
-        return tv;
     }
 
     private int dp(int v) {
@@ -877,34 +724,17 @@ public final class MainActivity extends Activity {
             JSONArray existing = new JSONArray(store.getSavedCamerasJson());
             for (String raw : items) {
                 if (raw == null || raw.trim().isEmpty()) continue;
-                JSONObject obj;
-                if (raw.trim().startsWith("{")) {
-                    obj = new JSONObject(raw);
-                } else {
-                    obj = new JSONObject();
-                    obj.put("name", raw.trim());
-                    obj.put("brand", "Imou");
-                    obj.put("url", "");
-                }
-                String name = obj.optString("name", "");
+                JSONObject obj = raw.trim().startsWith("{") ? new JSONObject(raw) : new JSONObject().put("name", raw.trim()).put("brand", "Imou").put("url", "");
                 String url = obj.optString("url", "");
+                String name = obj.optString("name", "");
                 boolean dup = false;
                 for (int i = 0; i < existing.length(); i++) {
                     JSONObject e = existing.optJSONObject(i);
-                    if (e == null) continue;
-                    if ((!url.isEmpty() && url.equals(e.optString("url", "")))
-                        || (!name.isEmpty() && name.equals(e.optString("name", "")))) {
-                        if (!url.isEmpty() && e.optString("url", "").isEmpty()) {
-                            e.put("url", url);
-                        }
-                        dup = true;
-                        break;
+                    if (e != null && ((!url.isEmpty() && url.equals(e.optString("url", ""))) || (!name.isEmpty() && name.equals(e.optString("name", ""))))) {
+                        dup = true; break;
                     }
                 }
-                if (!dup) {
-                    existing.put(obj);
-                    added++;
-                }
+                if (!dup) { existing.put(obj); added++; }
             }
             store.setSavedCamerasJson(existing.toString());
         } catch (Throwable ignored) {}
