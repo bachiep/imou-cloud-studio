@@ -30,10 +30,56 @@
     return String(u || "").replace(/(rtsp[s]?:\/\/[^:@\/\s]+:)([^@\/\s]+)(@)/i, "$1***$3");
   }
 
+  let activePeerConns = [];
   function stopLiveGridVideos() {
+    activePeerConns.forEach((pc) => { try { pc.close(); } catch (_) {} });
+    activePeerConns = [];
     document.querySelectorAll("#cameraGrid video").forEach((v) => {
-      try { v.pause(); v.removeAttribute("src"); v.load(); } catch (_) {}
+      try { v.pause(); v.srcObject = null; v.removeAttribute("src"); v.load(); } catch (_) {}
     });
+  }
+
+  async function startWebRtcPlayer(videoEl, camId, quality, fallbackUrl, badgeEl) {
+    if (!window.RTCPeerConnection || !runtimeInfo.mediaPort) {
+      if (fallbackUrl) { videoEl.src = fallbackUrl; videoEl.play().catch(() => {}); }
+      return;
+    }
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      activePeerConns.push(pc);
+      pc.addTransceiver("video", { direction: "recvonly" });
+      pc.addTransceiver("audio", { direction: "recvonly" });
+      pc.ontrack = (ev) => {
+        if (ev.streams && ev.streams[0]) {
+          videoEl.srcObject = ev.streams[0];
+          videoEl.play().catch(() => {});
+          if (badgeEl) {
+            badgeEl.textContent = "● LIVE · WebRTC";
+            badgeEl.style.background = "#16a34a";
+            badgeEl.style.color = "#fff";
+          }
+        }
+      };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      const q = quality ? `&quality=${encodeURIComponent(quality)}` : "";
+      const url = `http://127.0.0.1:${runtimeInfo.mediaPort}/api/v1/webrtc/${encodeURIComponent(camId)}?token=${encodeURIComponent(runtimeInfo.lanAuthToken)}${q}`;
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/sdp" },
+        body: offer.sdp
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const answerSdp = await resp.text();
+      await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+    } catch (_) {
+      // Seamless automatic fallback to fMP4 when WebRTC/go2rtc is unavailable
+      if (badgeEl) badgeEl.textContent = "● LIVE · fMP4";
+      if (fallbackUrl) {
+        videoEl.src = fallbackUrl;
+        videoEl.play().catch(() => {});
+      }
+    }
   }
 
   function switchTab(name) {
@@ -75,27 +121,33 @@
     cams.forEach((c) => {
       const card = document.createElement("div");
       card.className = "cam-card";
-      const qParam = gridCols >= 3 && c.sub_rtsp_url ? "&quality=sub" : "";
-      const liveSrc = c.rtsp_url
+      const qMode = gridCols >= 3 && c.sub_rtsp_url ? "sub" : "";
+      const qParam = qMode ? "&quality=sub" : "";
+      const hasStream = !!(c.rtsp_url || c.hls_url);
+      const fallbackSrc = c.rtsp_url
         ? `http://127.0.0.1:${runtimeInfo.mediaPort}/api/live/mp4/${encodeURIComponent(c.id)}?token=${encodeURIComponent(runtimeInfo.lanAuthToken)}${qParam}`
-        : "";
+        : (c.hls_url || "");
       const safeSub = c.serial || redactRtsp(c.rtsp_url) || "—";
       card.innerHTML = `
         <div class="cam-card-head">
           <strong>${escapeHtml(c.name || c.serial)}</strong>
           <div>
-            <span class="badge">${escapeHtml((c.brand || c.source || "CAM").toUpperCase())}</span>
-            ${liveSrc ? `<button class="btn" style="padding:3px 8px;font-size:12px" data-fs="1" title="Fullscreen">[ ]</button>` : ""}
+            <span class="badge" data-live-badge="1">${escapeHtml((c.brand || c.source || "CAM").toUpperCase())}</span>
+            ${hasStream ? `<button class="btn" style="padding:3px 8px;font-size:12px" data-fs="1" title="Fullscreen">[ ]</button>` : ""}
           </div>
         </div>
-        ${liveSrc ? `<video class="video-player" style="max-height:220px;margin:6px 0" autoplay controls muted playsinline src="${escapeHtml(liveSrc)}"></video>` : ""}
-        <div class="muted" style="margin-bottom:8px;word-break:break-all">${escapeHtml(safeSub)}</div>
+        ${hasStream ? `<div style="position:relative;background:#0b1120;border-radius:10px;overflow:hidden;margin:6px 0"><video class="video-player" style="width:100%;aspect-ratio:16/9;max-height:260px;object-fit:contain;margin:0;display:block;background:#0b1120" autoplay controls muted playsinline></video></div>` : ""}
+        <div class="muted" style="margin-bottom:8px;word-break:break-all;font-size:12px">${escapeHtml(safeSub)}</div>
         <button class="btn" data-remove="${escapeHtml(c.id)}">${currentLang === "vi" ? "Xóa" : "Remove"}</button>
       `;
       const vid = card.querySelector("video");
+      const badgeEl = card.querySelector("[data-live-badge]");
       const fsBtn = card.querySelector("[data-fs]");
       if (fsBtn && vid) {
         fsBtn.onclick = () => vid.requestFullscreen?.().catch(() => {});
+      }
+      if (vid && hasStream) {
+        startWebRtcPlayer(vid, c.id, qMode, fallbackSrc, badgeEl);
       }
       card.querySelector("[data-remove]").onclick = async () => {
         if (!invoke) return;
@@ -535,7 +587,7 @@
     const sc = await invoke("cmd_sidecar_status").catch(() => null);
     const rtBadge = document.getElementById("runtimeBadge");
     if (sc && rtBadge) {
-      rtBadge.textContent = `FFmpeg: ${sc.ffmpeg_found ? "READY" : "Missing"} · rclone: ${sc.rclone_found ? "READY" : "Missing"}`;
+      rtBadge.textContent = `go2rtc: ${sc.go2rtc_found ? "READY" : "Missing"} · FFmpeg: ${sc.ffmpeg_found ? "READY" : "Missing"} · rclone: ${sc.rclone_found ? "READY" : "Missing"}`;
     }
     document.getElementById("tgChatId").value = currentSettings.telegram.chat_id || "";
     document.getElementById("tgTopicId").value = currentSettings.telegram.topic_id || "";

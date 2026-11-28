@@ -1,6 +1,6 @@
 [package]
 name = "imou-cloud-studio"
-version = "2.1.0"
+version = "3.0.0"
 description = "Cross-platform Imou camera manager & Google Drive archiver (International Edition)"
 authors = ["pachipdz"]
 edition = "2021"

@@ -3,6 +3,7 @@ pub mod catalog;
 pub mod config;
 pub mod drive;
 pub mod events;
+pub mod go2rtc;
 pub mod imou;
 pub mod media_proxy;
 pub mod notify_router;
@@ -41,6 +42,7 @@ pub struct AppState {
     pub queue: UploadQueue,
     pub watchdog: CameraWatchdog,
     pub events: EventBus,
+    pub go2rtc: go2rtc::Go2RtcManager,
 }
 
 #[tauri::command]
@@ -211,7 +213,10 @@ async fn cmd_add_rtsp_camera(
     let mut cfg = state.settings.write().await;
     cfg.imou.cameras.push(cam.clone());
     save_settings(&cfg)?;
-    Ok(serde_json::json!({ "ok": true, "message": msg, "camera": cam, "cameras": cfg.imou.cameras }))
+    let cfg_snap = cfg.clone();
+    drop(cfg);
+    state.go2rtc.sync_streams(&cfg_snap).await;
+    Ok(serde_json::json!({ "ok": true, "message": msg, "camera": cam, "cameras": cfg_snap.imou.cameras }))
 }
 
 #[tauri::command]
@@ -359,6 +364,7 @@ pub fn run() {
     let queue = UploadQueue::open_default(catalog.clone(), events.clone());
     let watchdog = CameraWatchdog::new(events.clone());
     let archiver = ArchiverEngine::new(catalog.clone(), queue.clone(), events.clone());
+    let go2rtc = go2rtc::Go2RtcManager::new();
 
     let settings_bg = Arc::clone(&settings);
     let port_bg = Arc::clone(&media_port);
@@ -367,6 +373,7 @@ pub fn run() {
     let watchdog_bg = watchdog.clone();
     let events_bg = events.clone();
     let archiver_bg = archiver.clone();
+    let go2rtc_bg = go2rtc.clone();
 
     tauri::Builder::default()
         .manage(AppState {
@@ -377,9 +384,11 @@ pub fn run() {
             queue,
             watchdog,
             events,
+            go2rtc,
         })
         .setup(move |_app| {
             tauri::async_runtime::spawn(async move {
+                go2rtc_bg.spawn_lifecycle(Arc::clone(&settings_bg));
                 queue_bg.spawn_worker(Arc::clone(&settings_bg));
                 watchdog_bg.spawn_monitor(Arc::clone(&settings_bg));
                 notify_router::spawn_notify_router(events_bg.clone(), Arc::clone(&settings_bg));
@@ -390,6 +399,7 @@ pub fn run() {
                     watchdog_bg,
                     events_bg,
                     archiver_bg,
+                    go2rtc_bg,
                 )
                 .await;
                 *port_bg.write().await = bound;

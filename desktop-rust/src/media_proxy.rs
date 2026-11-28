@@ -3,6 +3,7 @@ use crate::catalog::MediaCatalog;
 use crate::config::AppSettings;
 use crate::drive::{list_archived_mp4s, refresh_access_token};
 use crate::events::EventBus;
+use crate::go2rtc::Go2RtcManager;
 use crate::upload_queue::UploadQueue;
 use crate::watchdog::CameraWatchdog;
 use axum::{
@@ -13,7 +14,7 @@ use axum::{
         sse::{Event as SseEvent, KeepAlive, Sse},
         IntoResponse, Response,
     },
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use bytes::Bytes;
@@ -51,6 +52,7 @@ pub struct ProxyState {
     pub watchdog: CameraWatchdog,
     pub events: EventBus,
     pub archiver: ArchiverEngine,
+    pub go2rtc: Go2RtcManager,
     cdn_cache: Arc<RwLock<HashMap<String, CachedCdnUrl>>>,
     hls_active: Arc<RwLock<HashMap<String, i64>>>,
     snap_cache: Arc<RwLock<HashMap<String, CachedSnapshot>>>,
@@ -65,6 +67,7 @@ impl ProxyState {
         watchdog: CameraWatchdog,
         events: EventBus,
         archiver: ArchiverEngine,
+        go2rtc: Go2RtcManager,
     ) -> Self {
         // Connect timeout only — NO total response timeout so long 30-min MP4 streams never abort at 120s
         let http = Client::builder()
@@ -78,6 +81,7 @@ impl ProxyState {
             watchdog,
             events,
             archiver,
+            go2rtc,
             cdn_cache: Arc::new(RwLock::new(HashMap::new())),
             hls_active: Arc::new(RwLock::new(HashMap::new())),
             snap_cache: Arc::new(RwLock::new(HashMap::new())),
@@ -168,6 +172,7 @@ async fn api_cameras(State(st): State<ProxyState>, headers: HeaderMap) -> Respon
                 "rtspRedacted": redact_rtsp_url(&c.rtsp_url),
                 "liveMp4Path": format!("/api/live/mp4/{}", c.id),
                 "liveHlsPath": format!("/api/live/hls/{}/index.m3u8", c.id),
+                "webrtcPath": format!("/api/v1/webrtc/{}", c.id),
                 "snapshotPath": format!("/api/v1/cameras/{}/snapshot.jpg", c.id)
             })
         })
@@ -592,12 +597,14 @@ async fn api_v1_system_status(
     let health = st.watchdog.snapshot().await;
     let recent = st.events.recent_events(25).await;
     let total_segments = st.catalog.total_segments().await;
+    let g2 = st.go2rtc.status().await;
     with_cors(
         Json(json!({
             "ok": true,
             "version": env!("CARGO_PKG_VERSION"),
             "workspace": cfg.workspace_name,
             "archiver": arch,
+            "go2rtc": g2,
             "uploadQueue": queue,
             "cameraHealth": health,
             "catalogSegments": total_segments,
@@ -857,6 +864,51 @@ fn async_stream_from_broadcast(
     })
 }
 
+async fn api_cors_preflight() -> Response {
+    with_cors(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Ultra-low-latency (<0.3s) WebRTC SDP offer/answer exchange powered by embedded `go2rtc`.
+async fn api_v1_webrtc(
+    State(st): State<ProxyState>,
+    headers: HeaderMap,
+    AxumPath(cam_id): AxumPath<String>,
+    Query(q): Query<TokenOnlyQuery>,
+    offer_sdp: String,
+) -> Response {
+    let cfg = st.settings.read().await.clone();
+    if !is_authorized(&headers, q.token.as_deref(), &cfg.lan_auth_token) {
+        return with_cors((StatusCode::UNAUTHORIZED, "Unauthorized").into_response());
+    }
+    let Some(cam) = cfg.imou.cameras.iter().find(|c| c.id == cam_id) else {
+        return with_cors((StatusCode::NOT_FOUND, "Camera not found").into_response());
+    };
+    if !st.go2rtc.ensure_started(&cfg).await {
+        return with_cors((StatusCode::SERVICE_UNAVAILABLE, "go2rtc WebRTC engine unavailable").into_response());
+    }
+    let use_sub = q
+        .quality
+        .as_deref()
+        .map(|s| s.eq_ignore_ascii_case("sub"))
+        .unwrap_or(false)
+        && !cam.sub_rtsp_url.trim().is_empty();
+    let stream_name = if use_sub {
+        format!("{}_sub", cam.id)
+    } else {
+        cam.id.clone()
+    };
+    match st.go2rtc.webrtc_exchange(&stream_name, offer_sdp).await {
+        Ok(answer_sdp) => with_cors(
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("content-type", "application/sdp")
+                .body(Body::from(answer_sdp))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        ),
+        Err(e) => with_cors((StatusCode::BAD_GATEWAY, e).into_response()),
+    }
+}
+
 pub async fn spawn_local_media_server(
     settings: Arc<RwLock<AppSettings>>,
     catalog: MediaCatalog,
@@ -864,6 +916,7 @@ pub async fn spawn_local_media_server(
     watchdog: CameraWatchdog,
     events: EventBus,
     archiver: ArchiverEngine,
+    go2rtc: Go2RtcManager,
 ) -> u16 {
     let cfg = settings.read().await.clone();
     let host = if cfg.lan_bind_all { "0.0.0.0" } else { "127.0.0.1" };
@@ -873,7 +926,7 @@ pub async fn spawn_local_media_server(
         Err(_) => tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind loopback"),
     };
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(cfg.lan_port);
-    let state = ProxyState::new(settings, catalog, queue, watchdog, events, archiver);
+    let state = ProxyState::new(settings, catalog, queue, watchdog, events, archiver, go2rtc);
     let app = Router::new()
         // Legacy v1.x endpoints (100% backward compatible)
         .route("/api/health", get(api_health))
@@ -882,7 +935,7 @@ pub async fn spawn_local_media_server(
         .route("/api/drive/stream", get(api_drive_stream))
         .route("/api/live/mp4/:cam_id", get(api_live_fmp4))
         .route("/api/live/hls/:cam_id/:file_name", get(api_live_hls))
-        // Unified v2.0 API v1 endpoints
+        // Unified v2.0/v3.0 API v1 endpoints
         .route("/api/v1/system/status", get(api_v1_system_status))
         .route("/api/v1/cameras", get(api_cameras))
         .route("/api/v1/cameras/:cam_id/snapshot.jpg", get(api_v1_snapshot))
@@ -890,6 +943,7 @@ pub async fn spawn_local_media_server(
         .route("/api/v1/timeline/dates", get(api_v1_timeline_dates))
         .route("/api/v1/stream/live/:cam_id", get(api_live_fmp4))
         .route("/api/v1/stream/vod/:segment_id", get(api_v1_vod_stream))
+        .route("/api/v1/webrtc/:cam_id", post(api_v1_webrtc).options(api_cors_preflight))
         .route("/api/v1/events", get(api_v1_events_sse))
         .with_state(state);
 

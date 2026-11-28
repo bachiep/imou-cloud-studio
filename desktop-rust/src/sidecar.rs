@@ -10,6 +10,8 @@ pub struct SidecarStatus {
     pub ffmpeg_path: String,
     pub rclone_found: bool,
     pub rclone_path: String,
+    pub go2rtc_found: bool,
+    pub go2rtc_path: String,
 }
 
 fn exe_bin_dir() -> Option<PathBuf> {
@@ -80,11 +82,14 @@ pub fn rclone_bin() -> PathBuf {
 pub fn get_sidecar_status() -> SidecarStatus {
     let ff = resolve_binary("ffmpeg");
     let rc = resolve_binary("rclone");
+    let g2 = resolve_binary("go2rtc");
     SidecarStatus {
         ffmpeg_found: ff.is_some(),
         ffmpeg_path: ff.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
         rclone_found: rc.is_some(),
         rclone_path: rc.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+        go2rtc_found: g2.is_some(),
+        go2rtc_path: g2.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
     }
 }
 

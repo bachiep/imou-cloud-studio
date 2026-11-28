@@ -11,7 +11,7 @@
 #>
 param(
   [string]$DistDir = "C:\Temp\imou_cloud_studio_dist",
-  [string]$OutSetupExe = "C:\Temp\ImouCloudStudio-Setup-v2.1.0-x64.exe"
+  [string]$OutSetupExe = "C:\Temp\ImouCloudStudio-Setup-v3.0.0-x64.exe"
 )
 $ErrorActionPreference = "Stop"
 
@@ -32,19 +32,22 @@ Copy-Item "$DistDir\imou-cloud-studio.exe" "$stage\" -Force
 if (Test-Path "$DistDir\WebView2Loader.dll") { Copy-Item "$DistDir\WebView2Loader.dll" "$stage\" -Force }
 if (Test-Path "$DistDir\bin\ffmpeg.exe") { Copy-Item "$DistDir\bin\ffmpeg.exe" "$stage\bin\" -Force }
 if (Test-Path "$DistDir\bin\rclone.exe") { Copy-Item "$DistDir\bin\rclone.exe" "$stage\bin\" -Force }
+if (Test-Path "$DistDir\bin\go2rtc.exe") { Copy-Item "$DistDir\bin\go2rtc.exe" "$stage\bin\" -Force }
 
 $installBat = @'
 @echo off
 setlocal
 set "TARGET=%LOCALAPPDATA%\ImouCloudStudio"
-echo Installing Imou Cloud Studio v2.1.0 (All-in-One: App + FFmpeg + rclone)...
+echo Installing Imou Cloud Studio v3.0.0 Pro NVR (App + go2rtc + FFmpeg + rclone)...
 if not exist "%TARGET%\bin" mkdir "%TARGET%\bin"
 taskkill /F /IM imou-cloud-studio.exe >nul 2>&1
+taskkill /F /IM go2rtc.exe >nul 2>&1
 copy /Y "%~dp0imou-cloud-studio.exe" "%TARGET%\" >nul
 if exist "%~dp0WebView2Loader.dll" copy /Y "%~dp0WebView2Loader.dll" "%TARGET%\" >nul
 if exist "%~dp0bin\ffmpeg.exe" copy /Y "%~dp0bin\ffmpeg.exe" "%TARGET%\bin\" >nul
 if exist "%~dp0bin\rclone.exe" copy /Y "%~dp0bin\rclone.exe" "%TARGET%\bin\" >nul
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $sm=[Environment]::GetFolderPath('Programs'); $ws=New-Object -ComObject WScript.Shell; foreach($dir in @($d,$sm)){ $sc=$ws.CreateShortcut((Join-Path $dir 'Imou Cloud Studio.lnk')); $sc.TargetPath='%TARGET%\imou-cloud-studio.exe'; $sc.WorkingDirectory='%TARGET%'; $sc.IconLocation='%TARGET%\imou-cloud-studio.exe,0'; $sc.Description='Imou Cloud Studio v2.1.0 (All-in-One by pachipdz)'; $sc.Save() }"
+if exist "%~dp0bin\go2rtc.exe" copy /Y "%~dp0bin\go2rtc.exe" "%TARGET%\bin\" >nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $sm=[Environment]::GetFolderPath('Programs'); $ws=New-Object -ComObject WScript.Shell; foreach($dir in @($d,$sm)){ $sc=$ws.CreateShortcut((Join-Path $dir 'Imou Cloud Studio.lnk')); $sc.TargetPath='%TARGET%\imou-cloud-studio.exe'; $sc.WorkingDirectory='%TARGET%'; $sc.IconLocation='%TARGET%\imou-cloud-studio.exe,0'; $sc.Description='Imou Cloud Studio v3.0.0 Pro NVR (by pachipdz)'; $sc.Save() }"
 start "" "%TARGET%\imou-cloud-studio.exe"
 echo Installation complete!
 '@

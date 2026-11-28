@@ -2,6 +2,8 @@ package com.imoucloud.studio;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
+import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -29,6 +31,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
 
@@ -109,8 +112,8 @@ public final class MainActivity extends Activity {
         int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
         TextView sub = new TextView(this);
         sub.setText(tr(
-            "v2.0.1 · " + cores + " CPU threads · Multi-Brand · Signed by pachipdz (MIT)",
-            "v2.0.1 · " + cores + " luồng CPU · Đa hãng · Signed by pachipdz (MIT)"
+            "v3.0.0 Pro NVR · " + cores + " CPU threads · Multi-Brand · pachipdz (MIT)",
+            "v3.0.0 Pro NVR · " + cores + " luồng CPU · Đa hãng · pachipdz (MIT)"
         ));
         sub.setTextColor(Color.parseColor("#64748B"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
@@ -161,9 +164,21 @@ public final class MainActivity extends Activity {
 
     private void renderLiveTab(LinearLayout root) {
         LinearLayout card = makeCard();
-        card.addView(makeHeading(tr("Live Multi-Brand Cameras (RTSP / HLS / go2rtc)", "Xem Trực Tiếp Đa Hãng (RTSP / HLS / go2rtc)")));
+        LinearLayout liveHead = new LinearLayout(this);
+        liveHead.setOrientation(LinearLayout.HORIZONTAL);
+        liveHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView lhTitle = makeHeading(tr("Live Multi-Brand Cameras (RTSP / HLS / go2rtc)", "Xem Trực Tiếp Đa Hãng (RTSP / HLS / go2rtc)"));
+        liveHead.addView(lhTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button btnRotate = makeSmallBtn("[ ]", false);
+        btnRotate.setOnClickListener(v -> {
+            boolean isLand = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+            setRequestedOrientation(isLand ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        });
+        liveHead.addView(btnRotate);
+        card.addView(liveHead);
 
         VideoView livePlayer = new VideoView(this);
+        livePlayer.setBackgroundColor(Color.parseColor("#0B1120"));
         livePlayer.setVisibility(View.GONE);
         livePlayer.setMediaController(new MediaController(this));
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(230));
@@ -364,13 +379,33 @@ public final class MainActivity extends Activity {
         }
         card.addView(tRow);
 
-        // Optional PC Host Unified v2.0 Per-Camera 24h Catalog Sync
+        // Optional PC Host Unified v3.0 Per-Camera 24h Catalog Sync with Visual Calendar Picker
         if (!store.getPcHostUrl().isEmpty()) {
-            EditText etTlDate = makeInput("YYYY-MM-DD (blank = today)", "", false);
-            card.addView(etTlDate);
-            Button btnPcTl = makeBtn(tr("Sync 24h Catalog from PC Host", "Đồng bộ Timeline 24h từ PC Host"), true);
+            Calendar cal = Calendar.getInstance();
+            final String[] pickedDate = new String[]{
+                String.format(Locale.US, "%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
+            };
+            LinearLayout dateRow = new LinearLayout(this);
+            dateRow.setOrientation(LinearLayout.HORIZONTAL);
+            Button btnCal = makeSmallBtn("📅 " + pickedDate[0], false);
+            Button btnPcTl = makeSmallBtn(tr("Sync PC 24h", "Đồng bộ 24h"), true);
+            dateRow.addView(btnCal, new LinearLayout.LayoutParams(0, dp(40), 1f));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            dlp.setMargins(dp(8), 0, 0, 0);
+            dateRow.addView(btnPcTl, dlp);
+            LinearLayout.LayoutParams drLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            drLp.setMargins(0, dp(8), 0, 0);
+            card.addView(dateRow, drLp);
+
+            btnCal.setOnClickListener(v -> {
+                Calendar now = Calendar.getInstance();
+                new DatePickerDialog(this, (view, y, m, d) -> {
+                    pickedDate[0] = String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d);
+                    btnCal.setText("📅 " + pickedDate[0]);
+                }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).show();
+            });
             btnPcTl.setOnClickListener(v -> {
-                String d = etTlDate.getText().toString().trim();
+                String d = pickedDate[0];
                 tvClock.setText(tr("Syncing PC Catalog...", "Đang tải Catalog từ PC Host..."));
                 new Thread(() -> {
                     HostV1Client.TimelineDay day = HostV1Client.fetchTimeline(
@@ -389,7 +424,6 @@ public final class MainActivity extends Activity {
                     });
                 }).start();
             });
-            card.addView(btnPcTl);
         }
 
         if (cachedDriveFiles.isEmpty()) {

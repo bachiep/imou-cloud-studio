@@ -2,6 +2,12 @@
 
 All notable changes to **Imou Cloud Studio** (maintained by **pachipdz**, MIT License) are documented in this file.
 
+## [3.0.0] - 2026-11-29
+### Pro NVR Studio — Embedded `go2rtc` WebRTC (<0.3s) & Pro Android UI
+- **Embedded `go2rtc` Engine (`go2rtc.rs`, `POST /api/v1/webrtc/:cam_id`)**: Bundled MIT-licensed `go2rtc` inside the All-in-One Windows Installer (`ImouCloudStudio-Setup-v3.0.0-x64.exe`) for **<0.3s WebRTC live streaming** (supporting H.264 + H.265/HEVC + audio + multi-brand RTSP/ONVIF) with automatic fMP4 fallback and single-ingest sharing.
+- **Pro NVR Camera Wall (PC)**: Full-bleed dark 16:9 camera frames, live `● LIVE · WebRTC` badge, corner `[ ]` fullscreen toggle, automatic SD sub-stream switching in 3–4 column grids, and zero-leak `RTCPeerConnection` teardown on tab switch.
+- **Pro Android UI (`v3.0.0`)**: Upgraded Live Tab with 2-column camera cards & dark 16:9 stage + fullscreen toggle, and added an interactive **Date Picker Dialog (Calendar)** on the 24h Timeline tab matching the personal edition's polish.
+
 ## [2.1.0] - 2026-11-28
 ### All-in-One Windows Installer & Real 1-Click Runtime
 - **All-in-One Windows Installer (`ImouCloudStudio-Setup-v2.1.0-x64.exe`)**: Single self-extracting installer bundling `imou-cloud-studio.exe`, `WebView2Loader.dll`, `bin/ffmpeg.exe`, and `bin/rclone.exe`, automatically installing to `%LOCALAPPDATA%\ImouCloudStudio` and creating Desktop & Start Menu shortcuts.
